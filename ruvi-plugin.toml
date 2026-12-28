@@ -1,0 +1,35 @@
+# Manifest read by Ruvi (`:help plugin-api`).
+
+[plugin]
+name        = "ruvi-github"
+version     = "0.1.0"
+protocol    = 1
+description = "Signs in to GitHub, to open the pull requests of the reviews you accept"
+
+[run]
+# Where Ruvi puts the release executable, which is also where
+# `cargo build --release` puts it when you work on the plugin itself.
+command = ["target/release/ruvi-github"]
+
+# The gzipped executable on each GitHub release, listed in the release's
+# SHA256SUMS (`:help plugin-release`). Built by .github/workflows/release.yml,
+# which checks this table against its build.
+[release.assets]
+x86_64-linux = "ruvi-github-x86_64-linux.gz"
+
+[activation]
+commands = [{ name = "Github", desc = "Your GitHub sign-in", args = [
+  { name = "sign-in",  desc = "Sign in to GitHub" },
+  { name = "sign-out", desc = "Forget the sign-in on this computer" },
+  { name = "status",   desc = "Who is signed in" },
+] }]
+# Nothing runs until one of the commands is used.
+startup = false
+
+[permissions]
+# ui: the command, the sign-in window and messages.
+# open-links: GitHub's pages; Ruvi asks each time.
+# exec: only `/usr/bin/curl`, which talks to GitHub.
+request = ["ui", "open-links", "exec"]
+# github.com signs in, api.github.com says who signed in and what the App may do.
+sites = ["github.com", "api.github.com"]

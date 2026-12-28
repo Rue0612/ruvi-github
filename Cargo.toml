@@ -1,0 +1,40 @@
+[package]
+name = "ruvi-github"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.89"
+description = "GitHub for the Ruvi editor: signs in with one small permission, to open the pull requests of the reviews you accept"
+repository = "https://github.com/Rue0612/ruvi-github"
+publish = false
+
+[dependencies]
+# Pinned to a commit on Ruvi's main, so it only moves when this line changes.
+ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "29a46d03f7395cdc6159581eef05f5e987167a78" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+# Clippy's stricter best practices (same policy as Ruvi, AGENTS.md rule 11).
+pedantic = { level = "warn", priority = -1 }
+# This crate is a binary, not a published library.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Function length limit (AGENTS.md rule 9); the threshold is in clippy.toml.
+too_many_lines = "warn"
+# Forbid bare `allow` attributes and prefer `#[expect]` (AGENTS.md rule 11).
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+[profile.release]
+# Small rather than fast: the plugin waits for the user and for GitHub.
+# `panic = "abort"` is safe because nothing here cleans up in a `Drop`.
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+opt-level = "z"
