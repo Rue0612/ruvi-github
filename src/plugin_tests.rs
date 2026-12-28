@@ -1,0 +1,311 @@
+use std::io::{BufReader, PipeWriter, pipe};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::thread::JoinHandle;
+
+use ruvi_plugin_sdk::framing::write_message;
+use serde_json::json;
+
+use super::*;
+use crate::store::SignIn;
+use crate::testing::{
+    CLIENT, Dir, FakeCurl, INSTALLED, NOT_INSTALLED, TOKENS, TOO_POWERFUL, USER, signed_in,
+};
+
+const CODE: &str =
+    r#"{"device_code":"dev1","user_code":"WDJB-MJHT","expires_in":900,"interval":0}"#;
+const PENDING: &str = r#"{"error":"authorization_pending"}"#;
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Plays Ruvi: the plugin runs in a thread, with the stand-in `curl`.
+struct Ruvi {
+    input: PipeWriter,
+    output: Receiver<Value>,
+    plugin: JoinHandle<io::Result<()>>,
+    fake: FakeCurl,
+    data: Dir,
+}
+
+impl Ruvi {
+    fn start(fake: FakeCurl) -> Self {
+        Self::with_config(fake, &json!({ "client_id": CLIENT }))
+    }
+
+    fn with_config(fake: FakeCurl, config: &Value) -> Self {
+        let (reader, input) = pipe().unwrap();
+        let (sender, output) = sync_channel(64);
+        let curl = fake.curl();
+        let plugin = thread::spawn(move || {
+            let pace = Duration::from_millis(30);
+            serve(&mut BufReader::new(reader), &Host::new(sender), curl, pace)
+        });
+        let data = Dir::new();
+        let mut ruvi = Self {
+            input,
+            output,
+            plugin,
+            fake,
+            data,
+        };
+        ruvi.send(
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-github",
+            "granted": ["ui"], "dataDir": ruvi.data.path(), "config": config } }),
+        );
+        assert_eq!(ruvi.read()["result"]["protocolVersion"], 1);
+        ruvi.send(&json!({ "jsonrpc": "2.0", "method": "initialized" }));
+        ruvi
+    }
+
+    fn send(&mut self, message: &Value) {
+        write_message(&mut self.input, message).unwrap();
+    }
+
+    fn read(&self) -> Value {
+        self.output.recv_timeout(PATIENCE).unwrap()
+    }
+
+    /// The next call of this method, answered with `result`.
+    fn answer(&mut self, method: &str, result: &Value) -> Value {
+        let call = self.read();
+        assert_eq!(call["method"], method, "{call}");
+        self.send(&json!({ "jsonrpc": "2.0", "id": call["id"], "result": result }));
+        call["params"].clone()
+    }
+
+    fn run(&mut self, args: &str) -> Value {
+        self.send(&json!({ "jsonrpc": "2.0", "id": 7, "method": "command/run",
+            "params": { "name": "Github", "args": args } }));
+        self.read()
+    }
+
+    fn message(&mut self) -> String {
+        let params = self.answer("ui/notify", &Value::Null);
+        params["message"].as_str().unwrap().to_owned()
+    }
+
+    fn notify(&mut self, method: &str, params: &Value) {
+        self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    fn kept(&self) -> Option<SignIn> {
+        self.store().lock().unwrap().load().unwrap()
+    }
+
+    fn store(&self) -> Store {
+        Store::new(PathBuf::from(self.data.path()))
+    }
+
+    fn keep(&self, sign_in: &SignIn) {
+        self.store().lock().unwrap().save(sign_in).unwrap();
+    }
+
+    /// Nothing more comes before the answer to `shutdown`.
+    fn stop(mut self) {
+        self.send(&json!({ "jsonrpc": "2.0", "id": 9, "method": "shutdown" }));
+        assert_eq!(self.read()["id"], 9);
+        self.send(&json!({ "jsonrpc": "2.0", "method": "exit" }));
+        self.plugin.join().unwrap().unwrap();
+    }
+}
+
+/// A sign-in with tokens that are good today, not at the tests' `NOW`.
+fn kept_today() -> SignIn {
+    SignIn {
+        access_ends: account::now() + 3600,
+        refresh_ends: account::now() + 100_000,
+        ..signed_in()
+    }
+}
+
+fn text(view: &Value) -> String {
+    let lines = view["lines"].as_array().unwrap().iter();
+    lines
+        .map(|line| {
+            let spans = line.as_array().unwrap().iter();
+            spans
+                .map(|s| s["text"].as_str().unwrap())
+                .collect::<String>()
+                + "\n"
+        })
+        .collect()
+}
+
+#[test]
+fn signing_in_shows_the_code_then_keeps_the_sign_in() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[
+        (200, CODE),
+        (200, PENDING),
+        (200, TOKENS),
+        (200, INSTALLED),
+        (200, USER),
+    ]));
+    assert_eq!(ruvi.run("sign-in")["result"], Value::Null);
+    let view = ruvi.answer("ui/open", &json!({ "view": 3 }));
+    let shown = text(&view);
+    assert!(shown.contains("WDJB-MJHT"), "{shown}");
+    assert!(shown.contains("github.com/login/device"));
+    assert!(!shown.contains("dev1"));
+    assert_eq!(ruvi.answer("ui/close", &Value::Null)["view"], 3);
+    assert_eq!(ruvi.message(), "Signed in to GitHub as octocat");
+    let kept = ruvi.kept().unwrap();
+    assert_eq!(
+        (kept.client_id.as_str(), kept.login.as_str()),
+        (CLIENT, "octocat")
+    );
+    assert_eq!(kept.access.expose(), "ghu_new");
+    ruvi.stop();
+}
+
+#[test]
+fn the_page_opens_only_with_the_key_and_is_always_githubs() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, CODE), (200, PENDING)]));
+    ruvi.run("sign-in");
+    ruvi.answer("ui/open", &json!({ "view": 3 }));
+    ruvi.notify("ui/key", &json!({ "view": 3, "action": "open" }));
+    let page = ruvi.answer("browser/open", &json!({ "opened": true }));
+    assert_eq!(page["url"], "https://github.com/login/device");
+    ruvi.stop();
+}
+
+#[test]
+fn closing_the_window_stops_the_sign_in() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, CODE), (200, PENDING)]));
+    ruvi.run("sign-in");
+    ruvi.answer("ui/open", &json!({ "view": 3 }));
+    ruvi.notify("ui/closed", &json!({ "view": 3 }));
+    // The sign-in is over when another one can start. That one fails, because
+    // the stand-in has no second code.
+    let started = (0..200).any(|_| {
+        thread::sleep(Duration::from_millis(5));
+        ruvi.run("sign-in");
+        ruvi.message() != "A sign-in to GitHub is already open"
+    });
+    assert!(started, "the first sign-in went on");
+    assert_eq!(ruvi.kept(), None);
+    ruvi.stop();
+}
+
+#[test]
+fn one_sign_in_at_a_time() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, CODE), (200, PENDING)]));
+    ruvi.run("sign-in");
+    ruvi.answer("ui/open", &json!({ "view": 3 }));
+    ruvi.run("sign-in");
+    assert_eq!(ruvi.message(), "A sign-in to GitHub is already open");
+    ruvi.stop();
+}
+
+#[test]
+fn an_app_that_may_push_is_refused_and_nothing_is_kept() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[
+        (200, CODE),
+        (200, TOKENS),
+        (200, TOO_POWERFUL),
+    ]));
+    ruvi.run("sign-in");
+    ruvi.answer("ui/open", &json!({ "view": 3 }));
+    ruvi.answer("ui/close", &Value::Null);
+    let message = ruvi.message();
+    assert!(message.contains("it also has: contents"), "{message}");
+    assert_eq!(ruvi.kept(), None);
+    ruvi.stop();
+}
+
+#[test]
+fn a_lost_connection_is_shown_and_the_sign_in_goes_on() {
+    let fake = FakeCurl::new(&[
+        (200, CODE),
+        (200, "{}"),
+        (200, TOKENS),
+        (200, INSTALLED),
+        (200, USER),
+    ]);
+    let mut ruvi = Ruvi::start(fake.fail(2, 7));
+    ruvi.run("sign-in");
+    ruvi.answer("ui/open", &json!({ "view": 3 }));
+    let view = ruvi.answer("ui/update", &Value::Null);
+    assert!(text(&view).contains("Can't reach GitHub"));
+    ruvi.answer("ui/close", &Value::Null);
+    assert_eq!(ruvi.message(), "Signed in to GitHub as octocat");
+    ruvi.stop();
+}
+
+#[test]
+fn an_app_in_no_repository_is_said_after_the_sign_in() {
+    let answers = [
+        (200, CODE),
+        (200, TOKENS),
+        (200, NOT_INSTALLED),
+        (200, USER),
+    ];
+    let mut ruvi = Ruvi::start(FakeCurl::new(&answers));
+    ruvi.run("sign-in");
+    ruvi.answer("ui/open", &json!({ "view": 3 }));
+    ruvi.answer("ui/close", &Value::Null);
+    let message = ruvi.message();
+    assert!(message.contains("in no repository"), "{message}");
+    ruvi.stop();
+}
+
+#[test]
+fn a_second_sign_in_asks_to_sign_out_first() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, CODE)]));
+    ruvi.keep(&kept_today());
+    ruvi.run("sign-in");
+    let message = ruvi.message();
+    assert!(
+        message.contains("already signed in as octocat"),
+        "{message}"
+    );
+    assert_eq!(ruvi.fake.calls(), 0);
+    ruvi.stop();
+}
+
+#[test]
+fn signing_out_deletes_the_file_and_shows_where_to_remove_the_access() {
+    // It works without a `client_id`, too.
+    let mut ruvi = Ruvi::with_config(FakeCurl::new(&[]), &json!({}));
+    ruvi.keep(&kept_today());
+    ruvi.run("sign-out");
+    assert!(ruvi.message().contains("Signed out"));
+    let page = ruvi.answer("browser/open", &json!({ "opened": false }));
+    assert_eq!(
+        page["url"],
+        "https://github.com/settings/apps/authorizations"
+    );
+    assert_eq!(ruvi.kept(), None);
+    ruvi.run("sign-out");
+    assert!(ruvi.message().contains("not signed in"));
+    ruvi.stop();
+}
+
+#[test]
+fn status_says_who_is_signed_in() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, INSTALLED)]));
+    ruvi.run("status");
+    assert!(ruvi.message().contains("run :github sign-in"));
+    ruvi.keep(&kept_today());
+    ruvi.run("status");
+    assert_eq!(ruvi.message(), "Signed in to GitHub as octocat");
+    ruvi.stop();
+}
+
+#[test]
+fn a_wrong_word_or_config_is_answered_as_an_error() {
+    let mut ruvi = Ruvi::with_config(FakeCurl::new(&[]), &json!({}));
+    let error = |answer: Value| answer["error"]["message"].as_str().unwrap().to_owned();
+    for args in ["", "push", "sign-in now"] {
+        assert!(error(ruvi.run(args)).contains("sign-in, sign-out or status"));
+    }
+    assert!(error(ruvi.run("sign-in")).contains("set client_id"));
+    ruvi.stop();
+}
+
+#[test]
+fn a_call_the_plugin_does_not_know_is_refused() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[]));
+    ruvi.send(&json!({ "jsonrpc": "2.0", "id": 5, "method": "pull-request/merge" }));
+    assert_eq!(ruvi.read()["error"]["code"], METHOD_NOT_FOUND);
+    ruvi.stop();
+}
