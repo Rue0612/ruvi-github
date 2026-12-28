@@ -18,6 +18,8 @@ const ALLOWED: [(&str, &[&str]); 2] = [
 ];
 /// Longest name of an account, permission or error that is shown.
 const MAX_NAME: usize = 64;
+/// GitHub's message for a call the App has no permission for.
+const NO_PERMISSION: &str = "Resource not accessible by integration";
 const OK: u16 = 200;
 const UNAUTHORIZED: u16 = 401;
 const FORBIDDEN: u16 = 403;
@@ -126,6 +128,11 @@ struct TokenAnswer {
 #[derive(Deserialize)]
 struct ErrorAnswer {
     error: String,
+}
+
+#[derive(Deserialize)]
+struct MessageAnswer {
+    message: String,
 }
 
 #[derive(Deserialize)]
@@ -248,8 +255,11 @@ impl GitHub {
     /// user gives it with the sign-in.
     pub fn check_ssh_keys(&self, token: &Secret) -> Result<(), Error> {
         let answer = self.curl.get(Endpoint::SshKeys, token);
-        match answer.map_err(Error::Network)?.status {
-            FORBIDDEN | NOT_FOUND => Ok(()),
+        let answer = answer.map_err(Error::Network)?;
+        match answer.status {
+            NOT_FOUND => Ok(()),
+            // Too many questions is a 403 as well, and proves nothing.
+            FORBIDDEN if is_no_permission(&answer) => Ok(()),
             OK => Err(Error::TooPowerful(vec!["git_ssh_keys".to_owned()])),
             UNAUTHORIZED => Err(Error::Refused),
             status => Err(unexpected_status(status)),
@@ -290,6 +300,12 @@ fn error_code(answer: &Answer) -> Option<String> {
     serde_json::from_slice(&answer.body)
         .ok()
         .map(|answer: ErrorAnswer| answer.error)
+}
+
+/// Whether GitHub refused because the App has no permission for it.
+fn is_no_permission(answer: &Answer) -> bool {
+    serde_json::from_slice(&answer.body)
+        .is_ok_and(|answer: MessageAnswer| answer.message == NO_PERMISSION)
 }
 
 fn sign_in_error(code: &str) -> Error {

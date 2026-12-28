@@ -96,12 +96,19 @@ impl Locked {
 
     /// Deletes the sign-in, also one that can't be read.
     pub fn delete(&self) -> io::Result<()> {
+        // First, so that a waiting sign-in ends even if the rest fails. And
+        // the rest goes on without it, as on a full disk.
+        let counted = self.count_sign_out();
         remove(&self.dir.join(NEW_FILE))?;
         remove(&self.dir.join(FILE))?;
         self.sync()?;
-        let count = self.sign_outs()?.wrapping_add(1);
+        counted
+    }
+
+    fn count_sign_out(&self) -> io::Result<()> {
+        let count = self.sign_outs()?.saturating_add(1);
         let mut lock = &self.lock;
-        lock.set_len(0)?;
+        // The number never gets shorter, so it covers the old one.
         lock.rewind()?;
         lock.write_all(count.to_string().as_bytes())
     }

@@ -97,6 +97,8 @@ pub fn signed_in() -> SignIn {
 }
 
 pub const TOKENS: &str = r#"{"access_token":"ghu_new","expires_in":28800,"refresh_token":"ghr_new","refresh_token_expires_in":15897600,"scope":"","token_type":"bearer"}"#;
+/// How GitHub answers when the App has no permission for something.
+pub const NO_KEYS: &str = r#"{"message":"Resource not accessible by integration"}"#;
 pub const USER: &str = r#"{"login":"octocat"}"#;
 pub const INSTALLED: &str = r#"{"total_count":1,"installations":[{"permissions":{"metadata":"read","pull_requests":"write"}}]}"#;
 pub const NOT_INSTALLED: &str = r#"{"total_count":0,"installations":[]}"#;

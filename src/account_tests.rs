@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::Store;
 use crate::testing::{
-    CLIENT, Dir, FakeCurl, INSTALLED, NOW, TOKENS, TOO_POWERFUL, secret, signed_in,
+    CLIENT, Dir, FakeCurl, INSTALLED, NO_KEYS, NOW, TOKENS, TOO_POWERFUL, secret, signed_in,
 };
 
 struct Setup {
@@ -31,7 +31,7 @@ const REVOKED: &str = r#"{"error":"bad_refresh_token"}"#;
 
 #[test]
 fn a_good_token_is_used_as_it_is() {
-    let setup = setup(&signed_in(), &[(200, INSTALLED), (403, "{}")]);
+    let setup = setup(&signed_in(), &[(200, INSTALLED), (403, NO_KEYS)]);
     let login = setup.check().unwrap();
     assert_eq!(login, "octocat");
     assert_eq!(setup.fake.calls(), 2);
@@ -43,7 +43,7 @@ fn a_token_about_to_end_is_renewed_and_saved_before_its_use() {
         access_ends: NOW + 10,
         ..signed_in()
     };
-    let setup = setup(&old, &[(200, TOKENS), (200, INSTALLED), (403, "{}")]);
+    let setup = setup(&old, &[(200, TOKENS), (200, INSTALLED), (403, NO_KEYS)]);
     setup.check().unwrap();
     assert!(setup.fake.got(2, "stdin").contains("Bearer ghu_new"));
     let kept = setup.locked.load().unwrap().unwrap();
@@ -57,7 +57,7 @@ fn a_token_about_to_end_is_renewed_and_saved_before_its_use() {
 fn a_refused_token_is_renewed_once() {
     let setup = setup(
         &signed_in(),
-        &[(401, "{}"), (200, TOKENS), (200, INSTALLED), (403, "{}")],
+        &[(401, "{}"), (200, TOKENS), (200, INSTALLED), (403, NO_KEYS)],
     );
     setup.check().unwrap();
     assert_eq!(setup.fake.calls(), 4);
@@ -82,7 +82,7 @@ fn an_app_that_got_more_rights_loses_the_sign_in() {
 
 #[test]
 fn a_network_problem_keeps_the_sign_in() {
-    let mut setup = setup(&signed_in(), &[(200, INSTALLED), (403, "{}")]);
+    let mut setup = setup(&signed_in(), &[(200, INSTALLED), (403, NO_KEYS)]);
     setup.fake = setup.fake.fail(1, 28);
     assert!(matches!(
         setup.check(),

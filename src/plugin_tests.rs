@@ -9,7 +9,7 @@ use serde_json::json;
 use super::*;
 use crate::store::{Locked, SignIn};
 use crate::testing::{
-    CLIENT, Dir, FakeCurl, INSTALLED, NOT_INSTALLED, TOKENS, TOO_POWERFUL, USER, signed_in,
+    CLIENT, Dir, FakeCurl, INSTALLED, NO_KEYS, NOT_INSTALLED, TOKENS, TOO_POWERFUL, USER, signed_in,
 };
 
 const CODE: &str =
@@ -138,7 +138,7 @@ fn signing_in_shows_the_code_then_keeps_the_sign_in() {
         (200, PENDING),
         (200, TOKENS),
         (200, INSTALLED),
-        (403, "{}"),
+        (403, NO_KEYS),
         (200, USER),
     ]));
     assert_eq!(ruvi.run("sign-in")["result"], Value::Null);
@@ -220,7 +220,7 @@ fn a_lost_connection_is_shown_and_the_sign_in_goes_on() {
         (200, "{}"),
         (200, TOKENS),
         (200, INSTALLED),
-        (403, "{}"),
+        (403, NO_KEYS),
         (200, USER),
     ]);
     let mut ruvi = Ruvi::start(fake.fail(2, 7));
@@ -263,7 +263,7 @@ const WHOLE_SIGN_IN: [(u16, &str); 5] = [
     (200, CODE),
     (200, TOKENS),
     (200, INSTALLED),
-    (403, "{}"),
+    (403, NO_KEYS),
     (200, USER),
 ];
 
@@ -368,7 +368,7 @@ fn signing_out_deletes_the_file_and_shows_where_to_remove_the_access() {
 
 #[test]
 fn status_says_who_is_signed_in() {
-    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, INSTALLED), (403, "{}")]));
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, INSTALLED), (403, NO_KEYS)]));
     ruvi.run("status");
     assert!(ruvi.message().contains("run :github sign-in"));
     ruvi.keep(&kept_today());

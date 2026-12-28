@@ -69,6 +69,16 @@ fn every_sign_out_is_counted() {
     }
 }
 
+/// Another window that waits must hear of a sign-out that fails halfway.
+#[test]
+fn a_sign_out_that_fails_is_counted_too() {
+    let dir = Dir::new();
+    fs::create_dir(dir.path().join(FILE)).unwrap();
+    let locked = Store::new(dir.path().to_owned()).lock().unwrap();
+    assert!(locked.delete().is_err());
+    assert_eq!(locked.sign_outs().unwrap(), 1);
+}
+
 #[test]
 fn a_damaged_file_is_no_sign_in() {
     let dir = Dir::new();

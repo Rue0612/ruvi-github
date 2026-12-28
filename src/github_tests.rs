@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::{
-    CLIENT, FakeCurl, INSTALLED, NOT_INSTALLED, TOKENS, TOO_POWERFUL, USER, secret,
+    CLIENT, FakeCurl, INSTALLED, NO_KEYS, NOT_INSTALLED, TOKENS, TOO_POWERFUL, USER, secret,
 };
 
 const CODE: &str = r#"{"device_code":"3584d83530557fdd1f46af8289938c8ef79f9dc5","user_code":"WDJB-MJHT","verification_uri":"https://evil.example/login","expires_in":900,"interval":5}"#;
@@ -132,12 +132,21 @@ fn an_app_that_may_do_more_than_pull_requests_is_refused() {
 /// new SSH key could push.
 #[test]
 fn an_app_that_may_add_ssh_keys_is_refused() {
-    let (fake, github) = github(&[(403, "{}"), (404, "{}"), (200, "[]"), (500, "{}")]);
+    const LIMITED: &str = r#"{"message":"API rate limit exceeded for user ID 1."}"#;
+    let (fake, github) = github(&[
+        (403, NO_KEYS),
+        (404, "{}"),
+        (200, "[]"),
+        (500, "{}"),
+        (403, LIMITED),
+    ]);
     let ask = || github.check_ssh_keys(&secret("ghu_new"));
     assert_eq!(ask(), Ok(()));
     assert_eq!(ask(), Ok(()));
     let keys = Error::TooPowerful(vec!["git_ssh_keys".to_owned()]);
     assert_eq!(ask(), Err(keys));
+    assert!(matches!(ask(), Err(Error::Unexpected(_))));
+    // Too many questions is a 403 too, and says nothing about the App.
     assert!(matches!(ask(), Err(Error::Unexpected(_))));
     assert!(
         fake.got(1, "stdin")
