@@ -6,6 +6,7 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::github::{self, GitHub, Tokens};
+use crate::secret::Secret;
 use crate::store::{Locked, SignIn};
 
 /// A token this close to its end is renewed first, in seconds.
@@ -14,6 +15,10 @@ const MARGIN: u64 = 300;
 #[derive(Debug)]
 pub enum Error {
     SignedOut,
+    /// This account is signed in already.
+    SignedIn(String),
+    /// The kept sign-in is of an App that `config.toml` no longer names.
+    OtherApp,
     GitHub(github::Error),
     Disk(io::Error),
 }
@@ -22,6 +27,13 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SignedOut => f.write_str("not signed in to GitHub: run :github sign-in"),
+            Self::SignedIn(login) => write!(
+                f,
+                "already signed in as {login}: run :github sign-out first"
+            ),
+            Self::OtherApp => {
+                f.write_str("signed in with another App than client_id: run :github sign-out first")
+            }
             Self::GitHub(err) => err.fmt(f),
             Self::Disk(err) => write!(f, "the file with the sign-in failed: {err}"),
         }
@@ -38,14 +50,6 @@ impl From<io::Error> for Error {
     fn from(err: io::Error) -> Self {
         Self::Disk(err)
     }
-}
-
-/// Who is signed in.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Account {
-    pub login: String,
-    /// In how many accounts the App is installed.
-    pub installations: usize,
 }
 
 /// Seconds since 1970.
@@ -67,34 +71,41 @@ pub fn sign_in(client_id: &str, login: String, tokens: Tokens, now: u64) -> Sign
     }
 }
 
-/// Leaves out a sign-in that can't be renewed: it ended, or is of another App.
-pub fn usable(kept: Option<SignIn>, client_id: &str, now: u64) -> Option<SignIn> {
-    kept.filter(|kept| kept.client_id == client_id && kept.refresh_ends > now)
+/// The kept sign-in, when it can still be renewed.
+pub fn usable(kept: Option<SignIn>, client_id: &str, now: u64) -> Result<SignIn, Error> {
+    let kept = kept
+        .filter(|kept| kept.refresh_ends > now)
+        .ok_or(Error::SignedOut)?;
+    if kept.client_id == client_id {
+        Ok(kept)
+    } else {
+        Err(Error::OtherApp)
+    }
 }
 
-/// Checks the kept sign-in with GitHub, renewing it when needed.
-pub fn check(
-    locked: &Locked,
-    github: &GitHub,
-    client_id: &str,
-    now: u64,
-) -> Result<Account, Error> {
-    let mut kept = usable(locked.load()?, client_id, now).ok_or(Error::SignedOut)?;
+/// Checks the kept sign-in with GitHub, renewing it when needed. Answers who
+/// is signed in.
+pub fn check(locked: &Locked, github: &GitHub, client_id: &str, now: u64) -> Result<String, Error> {
+    let mut kept = usable(locked.load()?, client_id, now)?;
     if kept.access_ends <= now.saturating_add(MARGIN) {
         kept = renew(locked, github, kept, now)?;
     }
-    let mut found = github.installations(&kept.access);
+    let mut found = allowed(github, &kept.access);
     if found == Err(github::Error::Refused) {
         kept = renew(locked, github, kept, now)?;
-        found = github.installations(&kept.access);
+        found = allowed(github, &kept.access);
     }
     if matches!(found, Err(github::Error::TooPowerful(_))) {
         locked.delete()?;
     }
-    Ok(Account {
-        login: kept.login,
-        installations: found?,
-    })
+    found?;
+    Ok(kept.login)
+}
+
+/// An error when the App may do anything but open pull requests.
+pub fn allowed(github: &GitHub, token: &Secret) -> Result<(), github::Error> {
+    github.check_installations(token)?;
+    github.check_ssh_keys(token)
 }
 
 /// The old token is used up as soon as GitHub answers, so the new one is

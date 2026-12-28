@@ -18,10 +18,10 @@ use ruvi_plugin_sdk::protocol::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::account::{self, Account};
+use crate::account;
 use crate::config;
 use crate::curl::{CURL, Curl};
-use crate::github::GitHub;
+use crate::github::{self, GitHub};
 use crate::sign_in::{Event, Session};
 use crate::store::Store;
 
@@ -193,9 +193,9 @@ impl Plugin {
         let result = session.run();
         *self.signing_in() = None;
         match result {
-            Ok(Some(account)) => self.say_who(&account),
+            Ok(Some(login)) => self.say_who(&login),
             Ok(None) => {}
-            Err(err) => say(&self.host, Level::Error, &format!("GitHub sign-in: {err}")),
+            Err(err) => say(&self.host, Level::Error, &err),
         }
     }
 
@@ -204,16 +204,20 @@ impl Plugin {
         let checked = checked
             .and_then(|locked| account::check(&locked, &self.github, client_id, account::now()));
         match checked {
-            Ok(account) => self.say_who(&account),
-            Err(err) => say(&self.host, Level::Warn, &format!("GitHub: {err}")),
+            Ok(login) => self.say_who(&login),
+            Err(err @ account::Error::GitHub(github::Error::TooPowerful(_))) => {
+                say(&self.host, Level::Error, &format!("signed out: {err}"));
+            }
+            Err(err) => say(&self.host, Level::Warn, &err.to_string()),
         }
     }
 
     fn sign_out(&self) {
         let deleted = self.store.lock().and_then(|locked| {
-            let kept = locked.load()?;
+            // One that can't be read is deleted too.
+            let kept = !matches!(locked.load(), Ok(None));
             locked.delete()?;
-            Ok(kept.is_some())
+            Ok(kept)
         });
         match deleted {
             Ok(true) => {
@@ -224,26 +228,17 @@ impl Plugin {
                 );
                 open_page(&self.host, ACCESS_PAGE);
             }
-            Ok(false) => say(&self.host, Level::Info, "GitHub: not signed in"),
+            Ok(false) => say(&self.host, Level::Info, "not signed in to GitHub"),
             Err(err) => {
-                let err = account::Error::from(err);
-                say(&self.host, Level::Error, &format!("GitHub: {err}"));
+                let err = account::Error::from(err).to_string();
+                say(&self.host, Level::Error, &err);
             }
         }
     }
 
-    fn say_who(&self, account: &Account) {
-        let login = &account.login;
-        if account.installations == 0 {
-            let message = format!(
-                "Signed in to GitHub as {login}, but the App is in no repository: \
-                 install it from github.com/settings/apps"
-            );
-            say(&self.host, Level::Warn, &message);
-        } else {
-            let message = format!("Signed in to GitHub as {login}");
-            say(&self.host, Level::Info, &message);
-        }
+    fn say_who(&self, login: &str) {
+        let message = format!("Signed in to GitHub as {login}");
+        say(&self.host, Level::Info, &message);
     }
 
     fn tell(&self, event: Event) {

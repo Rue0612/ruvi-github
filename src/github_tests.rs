@@ -115,9 +115,9 @@ fn an_app_that_may_do_more_than_pull_requests_is_refused() {
             r#"{"total_count":1,"installations":[{"permissions":{"a b":"read"}}]}"#,
         ),
     ]);
-    let ask = || github.installations(&secret("ghu_new"));
-    assert_eq!(ask(), Ok(1));
-    assert_eq!(ask(), Ok(0));
+    let ask = || github.check_installations(&secret("ghu_new"));
+    assert_eq!(ask(), Ok(()));
+    assert_eq!(ask(), Err(Error::NotInstalled));
     assert_eq!(ask(), Err(Error::TooPowerful(vec!["contents".to_owned()])));
     assert!(matches!(ask(), Err(Error::Unexpected(_))));
     assert!(matches!(ask(), Err(Error::Unexpected(_))));
@@ -125,6 +125,23 @@ fn an_app_that_may_do_more_than_pull_requests_is_refused() {
     assert_eq!(
         ask(),
         Err(Error::TooPowerful(vec!["another one".to_owned()]))
+    );
+}
+
+/// Account permissions come with the sign-in, not with an installation, and a
+/// new SSH key could push.
+#[test]
+fn an_app_that_may_add_ssh_keys_is_refused() {
+    let (fake, github) = github(&[(403, "{}"), (404, "{}"), (200, "[]"), (500, "{}")]);
+    let ask = || github.check_ssh_keys(&secret("ghu_new"));
+    assert_eq!(ask(), Ok(()));
+    assert_eq!(ask(), Ok(()));
+    let keys = Error::TooPowerful(vec!["git_ssh_keys".to_owned()]);
+    assert_eq!(ask(), Err(keys));
+    assert!(matches!(ask(), Err(Error::Unexpected(_))));
+    assert!(
+        fake.got(1, "stdin")
+            .contains("https://api.github.com/user/keys")
     );
 }
 

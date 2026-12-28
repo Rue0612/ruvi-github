@@ -29,6 +29,8 @@ pub enum Endpoint {
     User,
     /// Where the App is installed, and what it may do there.
     Installations,
+    /// The account's SSH keys, which the App must not see.
+    SshKeys,
 }
 
 impl Endpoint {
@@ -38,6 +40,7 @@ impl Endpoint {
             Self::AccessToken => "https://github.com/login/oauth/access_token",
             Self::User => "https://api.github.com/user",
             Self::Installations => "https://api.github.com/user/installations?per_page=100",
+            Self::SshKeys => "https://api.github.com/user/keys?per_page=1",
         }
     }
 }

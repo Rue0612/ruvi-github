@@ -25,7 +25,7 @@ fn a_token_goes_in_by_stdin_and_never_as_an_argument_or_variable() {
 }
 
 #[test]
-fn only_https_to_the_four_addresses_and_no_redirects() {
+fn only_https_to_the_fixed_addresses_and_no_redirects() {
     let all = [
         (Endpoint::DeviceCode, "https://github.com/login/device/code"),
         (
@@ -36,6 +36,10 @@ fn only_https_to_the_four_addresses_and_no_redirects() {
         (
             Endpoint::Installations,
             "https://api.github.com/user/installations?per_page=100",
+        ),
+        (
+            Endpoint::SshKeys,
+            "https://api.github.com/user/keys?per_page=1",
         ),
     ];
     for (endpoint, url) in all {

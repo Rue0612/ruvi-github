@@ -12,23 +12,18 @@ pub fn client_id(config: &Value) -> Result<String, String> {
     };
     if let Some(key) = config.as_object().and_then(known) {
         return Err(format!(
-            "ruvi-github: unknown key {key:?} in [plugin.ruvi-github.config]"
+            "unknown key {key:?} in [plugin.ruvi-github.config]"
         ));
     }
     let Some(id) = config.get("client_id") else {
-        return Err(
-            "ruvi-github: set client_id in [plugin.ruvi-github.config] (see its README)".to_owned(),
-        );
+        return Err("set client_id in [plugin.ruvi-github.config] (see its README)".to_owned());
     };
     let allowed = |b: u8| b.is_ascii_alphanumeric() || b == b'.';
     match id.as_str() {
         Some(id) if !id.is_empty() && id.len() <= MAX_CLIENT_ID && id.bytes().all(allowed) => {
             Ok(id.to_owned())
         }
-        _ => Err(
-            "ruvi-github: client_id is the App's \"Client ID\", such as \"Iv23liAbCdEf\""
-                .to_owned(),
-        ),
+        _ => Err("client_id is the App's \"Client ID\", such as \"Iv23liAbCdEf\"".to_owned()),
     }
 }
 

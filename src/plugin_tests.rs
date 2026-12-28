@@ -7,7 +7,7 @@ use ruvi_plugin_sdk::framing::write_message;
 use serde_json::json;
 
 use super::*;
-use crate::store::SignIn;
+use crate::store::{Locked, SignIn};
 use crate::testing::{
     CLIENT, Dir, FakeCurl, INSTALLED, NOT_INSTALLED, TOKENS, TOO_POWERFUL, USER, signed_in,
 };
@@ -138,6 +138,7 @@ fn signing_in_shows_the_code_then_keeps_the_sign_in() {
         (200, PENDING),
         (200, TOKENS),
         (200, INSTALLED),
+        (403, "{}"),
         (200, USER),
     ]));
     assert_eq!(ruvi.run("sign-in")["result"], Value::Null);
@@ -207,7 +208,7 @@ fn an_app_that_may_push_is_refused_and_nothing_is_kept() {
     ruvi.answer("ui/open", &json!({ "view": 3 }));
     ruvi.answer("ui/close", &Value::Null);
     let message = ruvi.message();
-    assert!(message.contains("it also has: contents"), "{message}");
+    assert!(message.contains("Remove from it: contents"), "{message}");
     assert_eq!(ruvi.kept(), None);
     ruvi.stop();
 }
@@ -219,6 +220,7 @@ fn a_lost_connection_is_shown_and_the_sign_in_goes_on() {
         (200, "{}"),
         (200, TOKENS),
         (200, INSTALLED),
+        (403, "{}"),
         (200, USER),
     ]);
     let mut ruvi = Ruvi::start(fake.fail(2, 7));
@@ -232,19 +234,103 @@ fn a_lost_connection_is_shown_and_the_sign_in_goes_on() {
 }
 
 #[test]
-fn an_app_in_no_repository_is_said_after_the_sign_in() {
-    let answers = [
-        (200, CODE),
-        (200, TOKENS),
-        (200, NOT_INSTALLED),
-        (200, USER),
-    ];
+fn an_app_that_is_not_installed_cannot_be_checked_and_is_not_kept() {
+    let answers = [(200, CODE), (200, TOKENS), (200, NOT_INSTALLED)];
     let mut ruvi = Ruvi::start(FakeCurl::new(&answers));
     ruvi.run("sign-in");
     ruvi.answer("ui/open", &json!({ "view": 3 }));
     ruvi.answer("ui/close", &Value::Null);
     let message = ruvi.message();
-    assert!(message.contains("in no repository"), "{message}");
+    assert!(message.contains("install the App"), "{message}");
+    assert_eq!(ruvi.kept(), None);
+    ruvi.stop();
+}
+
+/// Lets a sign-in get as far as saving, and no further.
+fn stuck_at_saving(ruvi: &mut Ruvi) -> Locked {
+    ruvi.run("sign-in");
+    ruvi.answer("ui/open", &json!({ "view": 3 }));
+    let locked = ruvi.store().lock().unwrap();
+    let asked = (0..400).any(|_| {
+        thread::sleep(Duration::from_millis(5));
+        ruvi.fake.calls() == 5
+    });
+    assert!(asked, "the sign-in didn't get to its last question");
+    locked
+}
+
+const WHOLE_SIGN_IN: [(u16, &str); 5] = [
+    (200, CODE),
+    (200, TOKENS),
+    (200, INSTALLED),
+    (403, "{}"),
+    (200, USER),
+];
+
+#[test]
+fn closing_the_window_counts_until_the_sign_in_is_saved() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&WHOLE_SIGN_IN));
+    let locked = stuck_at_saving(&mut ruvi);
+    ruvi.notify("ui/closed", &json!({ "view": 3 }));
+    // Answered in order, so the plugin has seen the closed window by then.
+    assert!(ruvi.run("nothing")["error"].is_object());
+    drop(locked);
+    ruvi.run("status");
+    let message = ruvi.message();
+    assert!(message.contains("not signed in"), "{message}");
+    ruvi.stop();
+}
+
+#[test]
+fn a_sign_out_in_another_window_wins_over_a_sign_in_that_waits() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&WHOLE_SIGN_IN));
+    let locked = stuck_at_saving(&mut ruvi);
+    locked.delete().unwrap();
+    drop(locked);
+    ruvi.answer("ui/close", &Value::Null);
+    let message = ruvi.message();
+    assert!(message.contains("another window"), "{message}");
+    assert_eq!(ruvi.kept(), None);
+    ruvi.stop();
+}
+
+#[test]
+fn a_sign_in_never_replaces_one_from_another_window() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&WHOLE_SIGN_IN));
+    let locked = stuck_at_saving(&mut ruvi);
+    locked.save(&kept_today()).unwrap();
+    drop(locked);
+    ruvi.answer("ui/close", &Value::Null);
+    let message = ruvi.message();
+    assert!(message.contains("already signed in"), "{message}");
+    assert_eq!(ruvi.kept(), Some(kept_today()));
+    ruvi.stop();
+}
+
+#[test]
+fn a_sign_in_of_another_app_is_named_as_long_as_it_is_kept() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[]));
+    ruvi.keep(&SignIn {
+        client_id: "Iv23other".to_owned(),
+        ..kept_today()
+    });
+    for command in ["status", "sign-in"] {
+        ruvi.run(command);
+        let message = ruvi.message();
+        assert!(message.contains("another App"), "{message}");
+    }
+    assert_eq!(ruvi.fake.calls(), 0);
+    ruvi.stop();
+}
+
+#[test]
+fn signing_out_deletes_a_file_that_cannot_be_read() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[]));
+    let file = ruvi.data.path().join("sign-in.json");
+    std::os::unix::fs::symlink("sign-in.json", &file).unwrap();
+    ruvi.run("sign-out");
+    assert!(ruvi.message().contains("Signed out"));
+    assert!(file.symlink_metadata().is_err());
     ruvi.stop();
 }
 
@@ -282,7 +368,7 @@ fn signing_out_deletes_the_file_and_shows_where_to_remove_the_access() {
 
 #[test]
 fn status_says_who_is_signed_in() {
-    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, INSTALLED)]));
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, INSTALLED), (403, "{}")]));
     ruvi.run("status");
     assert!(ruvi.message().contains("run :github sign-in"));
     ruvi.keep(&kept_today());

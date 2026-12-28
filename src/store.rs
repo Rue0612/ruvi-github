@@ -1,7 +1,7 @@
 //! The file with the sign-in, in the plugin's own data directory.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write as _};
+use std::io::{self, ErrorKind, Read as _, Seek as _, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -43,11 +43,14 @@ impl Store {
 
     /// Waits until no other Ruvi window uses the sign-in.
     pub fn lock(&self) -> io::Result<Locked> {
-        let lock = options().truncate(false).open(self.dir.join(LOCK_FILE))?;
+        let lock = options()
+            .read(true)
+            .truncate(false)
+            .open(self.dir.join(LOCK_FILE))?;
         lock.lock()?;
         Ok(Locked {
             dir: self.dir.clone(),
-            _lock: lock,
+            lock,
         })
     }
 }
@@ -55,8 +58,8 @@ impl Store {
 /// The only way to the file: two windows would use up each other's token.
 pub struct Locked {
     dir: PathBuf,
-    /// Unlocks when it closes.
-    _lock: File,
+    /// Unlocks when it closes. Holds how many times a sign-in was deleted.
+    lock: File,
 }
 
 impl Locked {
@@ -77,12 +80,35 @@ impl Locked {
         let mut file = options().create_new(true).open(&new)?;
         file.write_all(&serde_json::to_vec(sign_in)?)?;
         file.sync_all()?;
-        fs::rename(&new, self.dir.join(FILE))
+        fs::rename(&new, self.dir.join(FILE))?;
+        self.sync()
     }
 
+    /// How many times a sign-in was deleted. A sign-in that waits for the user
+    /// compares it, so that signing out in another window ends it.
+    pub fn sign_outs(&self) -> io::Result<u64> {
+        let mut text = String::new();
+        let mut lock = &self.lock;
+        lock.rewind()?;
+        lock.read_to_string(&mut text)?;
+        Ok(text.parse().unwrap_or(0))
+    }
+
+    /// Deletes the sign-in, also one that can't be read.
     pub fn delete(&self) -> io::Result<()> {
         remove(&self.dir.join(NEW_FILE))?;
-        remove(&self.dir.join(FILE))
+        remove(&self.dir.join(FILE))?;
+        self.sync()?;
+        let count = self.sign_outs()?.wrapping_add(1);
+        let mut lock = &self.lock;
+        lock.set_len(0)?;
+        lock.rewind()?;
+        lock.write_all(count.to_string().as_bytes())
+    }
+
+    /// Makes a new or deleted name survive a power cut.
+    fn sync(&self) -> io::Result<()> {
+        File::open(&self.dir)?.sync_all()
     }
 }
 

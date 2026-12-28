@@ -47,8 +47,25 @@ fn deleting_leaves_no_token_behind() {
     fs::write(dir.path().join(NEW_FILE), "ghu_half").unwrap();
     locked.delete().unwrap();
     assert_eq!(locked.load().unwrap(), None);
-    for entry in fs::read_dir(dir.path()).unwrap() {
-        assert_eq!(fs::read(entry.unwrap().path()).unwrap(), b"");
+    let left: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, [LOCK_FILE]);
+}
+
+#[test]
+fn every_sign_out_is_counted() {
+    let dir = Dir::new();
+    let count = || {
+        let store = Store::new(dir.path().to_owned());
+        store.lock().unwrap().sign_outs().unwrap()
+    };
+    assert_eq!(count(), 0);
+    for expected in 1..=11 {
+        let store = Store::new(dir.path().to_owned());
+        store.lock().unwrap().delete().unwrap();
+        assert_eq!(count(), expected);
     }
 }
 

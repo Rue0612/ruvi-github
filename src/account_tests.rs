@@ -22,7 +22,7 @@ fn setup(sign_in: &SignIn, answers: &[(u16, &str)]) -> Setup {
 }
 
 impl Setup {
-    fn check(&self) -> Result<Account, Error> {
+    fn check(&self) -> Result<String, Error> {
         check(&self.locked, &GitHub::new(self.fake.curl()), CLIENT, NOW)
     }
 }
@@ -31,13 +31,10 @@ const REVOKED: &str = r#"{"error":"bad_refresh_token"}"#;
 
 #[test]
 fn a_good_token_is_used_as_it_is() {
-    let setup = setup(&signed_in(), &[(200, INSTALLED)]);
-    let account = setup.check().unwrap();
-    assert_eq!(
-        (account.login.as_str(), account.installations),
-        ("octocat", 1)
-    );
-    assert_eq!(setup.fake.calls(), 1);
+    let setup = setup(&signed_in(), &[(200, INSTALLED), (403, "{}")]);
+    let login = setup.check().unwrap();
+    assert_eq!(login, "octocat");
+    assert_eq!(setup.fake.calls(), 2);
 }
 
 #[test]
@@ -46,7 +43,7 @@ fn a_token_about_to_end_is_renewed_and_saved_before_its_use() {
         access_ends: NOW + 10,
         ..signed_in()
     };
-    let setup = setup(&old, &[(200, TOKENS), (200, INSTALLED)]);
+    let setup = setup(&old, &[(200, TOKENS), (200, INSTALLED), (403, "{}")]);
     setup.check().unwrap();
     assert!(setup.fake.got(2, "stdin").contains("Bearer ghu_new"));
     let kept = setup.locked.load().unwrap().unwrap();
@@ -60,10 +57,10 @@ fn a_token_about_to_end_is_renewed_and_saved_before_its_use() {
 fn a_refused_token_is_renewed_once() {
     let setup = setup(
         &signed_in(),
-        &[(401, "{}"), (200, TOKENS), (200, INSTALLED)],
+        &[(401, "{}"), (200, TOKENS), (200, INSTALLED), (403, "{}")],
     );
     setup.check().unwrap();
-    assert_eq!(setup.fake.calls(), 3);
+    assert_eq!(setup.fake.calls(), 4);
 }
 
 #[test]
@@ -85,7 +82,7 @@ fn an_app_that_got_more_rights_loses_the_sign_in() {
 
 #[test]
 fn a_network_problem_keeps_the_sign_in() {
-    let mut setup = setup(&signed_in(), &[(200, INSTALLED)]);
+    let mut setup = setup(&signed_in(), &[(200, INSTALLED), (403, "{}")]);
     setup.fake = setup.fake.fail(1, 28);
     assert!(matches!(
         setup.check(),
@@ -100,8 +97,10 @@ fn a_sign_in_of_another_app_or_that_ended_is_not_used() {
         refresh_ends: NOW,
         ..signed_in()
     };
-    assert!(usable(Some(ended), CLIENT, NOW).is_none());
-    assert!(usable(Some(signed_in()), "Iv23other", NOW).is_none());
-    assert!(usable(None, CLIENT, NOW).is_none());
-    assert!(usable(Some(signed_in()), CLIENT, NOW).is_some());
+    let try_it = |kept, client| usable(kept, client, NOW);
+    assert!(matches!(try_it(Some(ended), CLIENT), Err(Error::SignedOut)));
+    assert!(matches!(try_it(None, CLIENT), Err(Error::SignedOut)));
+    let other = try_it(Some(signed_in()), "Iv23other");
+    assert!(matches!(other, Err(Error::OtherApp)));
+    assert!(try_it(Some(signed_in()), CLIENT).is_ok());
 }

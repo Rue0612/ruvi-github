@@ -1,18 +1,19 @@
 //! `:github sign-in`: shows a code, waits until the user typed it on GitHub's
 //! page, and keeps the sign-in once the App passed the check.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::io;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 use ruvi_plugin_sdk::host::{Host, HostError};
 use ruvi_plugin_sdk::protocol::{UiOpenResult, UiUpdateParams, ViewId, ViewRef, methods};
 use serde_json::Value;
 
-use crate::account::{self, Account};
+use crate::account;
 use crate::curl::Failure;
 use crate::github::{DeviceCode, Error, GitHub, Poll, Tokens};
 use crate::plugin::open_page;
-use crate::store::Store;
+use crate::store::{Locked, Store};
 use crate::view;
 
 /// Where the user types the code. Never the address from GitHub's answer.
@@ -43,15 +44,10 @@ pub struct Session<'a> {
 
 impl Session<'_> {
     /// Answers who signed in, or `None` when the user closed the window.
-    pub fn run(&self) -> Result<Option<Account>, String> {
-        let kept = self.store.lock().and_then(|locked| locked.load());
-        let kept = kept.map_err(|err| account::Error::from(err).to_string())?;
-        if let Some(kept) = account::usable(kept, self.client_id, account::now()) {
-            return Err(format!(
-                "already signed in as {}: run :github sign-out first",
-                kept.login
-            ));
-        }
+    pub fn run(&self) -> Result<Option<String>, String> {
+        let sign_outs = self
+            .free_place(&self.lock()?)
+            .map_err(|err| err.to_string())?;
         let code = self
             .github
             .device_code(self.client_id)
@@ -63,7 +59,7 @@ impl Session<'_> {
             .map_err(|err| err.message)?;
         let result = match self.wait(&code, opened.view) {
             Ok(None) => return Ok(None),
-            Ok(Some(tokens)) => self.finish(tokens, opened.view),
+            Ok(Some(tokens)) => self.finish(tokens, opened.view, sign_outs),
             Err(err) => Err(err.to_string()),
         };
         if !matches!(result, Ok(None)) {
@@ -128,27 +124,56 @@ impl Session<'_> {
 
     /// Keeps the tokens, but only of an App that may do nothing more than it
     /// should, and only while the user still wants them.
-    fn finish(&self, tokens: Tokens, view: ViewId) -> Result<Option<Account>, String> {
-        let installations = self
-            .github
-            .installations(&tokens.access)
-            .map_err(|err| err.to_string())?;
-        let login = self
-            .github
-            .login(&tokens.access)
-            .map_err(|err| err.to_string())?;
-        let closed = |event| matches!(event, Event::Closed(from) if from == view);
-        if self.events.try_iter().any(closed) {
+    fn finish(
+        &self,
+        tokens: Tokens,
+        view: ViewId,
+        sign_outs: u64,
+    ) -> Result<Option<String>, String> {
+        account::allowed(self.github, &tokens.access).map_err(|err| err.to_string())?;
+        let login = self.github.login(&tokens.access);
+        let login = login.map_err(|err| err.to_string())?;
+        // Another window can hold the lock for long, so what follows looks at
+        // how things are once it is free.
+        let locked = self.lock()?;
+        if self.is_closed(view) {
             return Ok(None);
         }
+        if self.free_place(&locked).map_err(|err| err.to_string())? != sign_outs {
+            return Err("you signed out in another window meanwhile".to_owned());
+        }
         let kept = account::sign_in(self.client_id, login, tokens, account::now());
-        self.store
-            .lock()
-            .and_then(|locked| locked.save(&kept))
-            .map_err(|err| account::Error::from(err).to_string())?;
-        Ok(Some(Account {
-            login: kept.login,
-            installations,
-        }))
+        locked.save(&kept).map_err(disk)?;
+        Ok(Some(kept.login))
     }
+
+    fn lock(&self) -> Result<Locked, String> {
+        self.store.lock().map_err(disk)
+    }
+
+    /// Checks that no sign-in would be replaced. Answers how many were
+    /// deleted so far.
+    fn free_place(&self, locked: &Locked) -> Result<u64, account::Error> {
+        match account::usable(locked.load()?, self.client_id, account::now()) {
+            Err(account::Error::SignedOut) => Ok(locked.sign_outs()?),
+            Err(err) => Err(err),
+            Ok(kept) => Err(account::Error::SignedIn(kept.login)),
+        }
+    }
+
+    /// Whether the user closed the window, or Ruvi is ending the plugin.
+    fn is_closed(&self, view: ViewId) -> bool {
+        loop {
+            match self.events.try_recv() {
+                Ok(Event::Closed(from)) if from == view => return true,
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => return true,
+            }
+        }
+    }
+}
+
+fn disk(err: io::Error) -> String {
+    account::Error::Disk(err).to_string()
 }

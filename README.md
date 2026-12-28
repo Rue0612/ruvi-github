@@ -10,10 +10,10 @@ GitHub for [Ruvi](https://github.com/Rue0612/ruvi). When you accept a review, it
 ## What it can and can't do
 
 - **It never sees your code,** and can't read your project. Ruvi pushes, with your own key.
-- **It can't push or merge.** The sign-in is of a GitHub App of your own, with one permission: `Pull requests`. The plugin refuses the App when it has another one, such as `Contents`, wherever it is installed.
-- **What that permission still allows,** because GitHub has no smaller one: open, edit, close, comment on and approve pull requests, in the repositories you pick.
+- **It can't push or merge.** The sign-in is of a GitHub App of your own, with one permission: `Pull requests`. The plugin refuses an App that has another repository permission, such as `Contents`, or that can see your account's SSH keys.
+- **What that permission still allows,** because GitHub has no smaller one: open, edit, close, comment on and approve pull requests, dismiss reviews, ask for reviewers, lock a conversation and change labels, in the repositories you pick. The plugin does none of this yet.
 - **It reaches only `github.com` and `api.github.com`,** through Ruvi's filter, and only after you list them.
-- **The sign-in stays in this plugin.** It is in `~/.local/share/ruvi/plugin-data/ruvi-github/sign-in.json`, a file only your user can read, in a folder that Ruvi closes to other plugins and to agents. It is not encrypted: a program that runs as you, outside a sandbox, can read it.
+- **The sign-in stays in this plugin.** It is in `~/.local/share/ruvi/plugin-data/ruvi-github/sign-in.json`, a file only your user can read, in a folder that Ruvi closes to other plugins and to the agents it runs. It is not encrypted: a program that runs as you, outside a sandbox, can read it.
 
 ## Install
 
@@ -60,13 +60,15 @@ client_id = "Iv23..."   # your App's Client ID
 
 Type the code only on `github.com/login/device`, and only when you started the sign-in yourself.
 
+Run `:github sign-out` before you remove the plugin: Ruvi keeps the files of a plugin it removes.
+
 The sign-in renews itself, and ends when it isn't used for 6 months.
 
 ## Development
 
 `./scripts/check.sh` runs what CI runs. The design is in [docs/decisions](./docs/decisions).
 
-**Before the first release,** with a real sign-in in a test repository, GitHub must refuse each of these to the plugin's token: merge, automatic merge, the merge queue, a push, and creating a file. GitHub's documentation doesn't say it for automatic merge.
+**Before the first release,** with a real sign-in in a test repository, GitHub must refuse each of these to the plugin's token: merge, automatic merge, the merge queue, a push, creating a file, bringing the base branch into a pull request, and adding an SSH key. GitHub's documentation doesn't say it for automatic merge.
 
 **Release:** bump `version` in `Cargo.toml` and `ruvi-plugin.toml`, merge, then push a signed tag like `v0.1.0`.
 

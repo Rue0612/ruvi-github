@@ -20,6 +20,7 @@ const ALLOWED: [(&str, &[&str]); 2] = [
 const MAX_NAME: usize = 64;
 const OK: u16 = 200;
 const UNAUTHORIZED: u16 = 401;
+const FORBIDDEN: u16 = 403;
 const NOT_FOUND: u16 = 404;
 
 /// Why GitHub gave nothing to use. Its texts are for the user, and never
@@ -31,6 +32,8 @@ pub enum Error {
     Refused,
     /// The App may do more than it should: the names of those permissions.
     TooPowerful(Vec<String>),
+    /// The App isn't installed, so what it may do can't be checked.
+    NotInstalled,
     /// The App gives tokens that never end.
     NeverExpires,
     /// The user said no on GitHub's page.
@@ -56,12 +59,15 @@ impl fmt::Display for Error {
             Self::TooPowerful(names) => {
                 return write!(
                     f,
-                    "refused: the GitHub App may have only \"Pull requests\", and it also has: {}",
+                    "the App may have only \"Pull requests\". Remove from it: {}",
                     names.join(", ")
                 );
             }
+            Self::NotInstalled => {
+                "install the App in your repositories first, from github.com/settings/apps"
+            }
             Self::NeverExpires => {
-                "refused: turn on \"User-to-server token expiration\" in the GitHub App"
+                "turn on \"User-to-server token expiration\" in the GitHub App"
             }
             Self::Denied => "you said no on GitHub's page",
             Self::CodeExpired => "the code ended before it was used",
@@ -211,12 +217,15 @@ impl GitHub {
         Ok(user.login)
     }
 
-    /// In how many accounts the App is installed. It is an error when it may
-    /// do more than [`ALLOWED`] in one of them.
-    pub fn installations(&self, token: &Secret) -> Result<usize, Error> {
+    /// An error when the App may do more than [`ALLOWED`] in one of its
+    /// installations, or has none to look at.
+    pub fn check_installations(&self, token: &Secret) -> Result<(), Error> {
         let answer: InstallationsAnswer = self.get(Endpoint::Installations, token)?;
         if answer.total_count != answer.installations.len() {
             return Err(Error::Unexpected("with a list that isn't whole".to_owned()));
+        }
+        if answer.total_count == 0 {
+            return Err(Error::NotInstalled);
         }
         let mut extra: Vec<String> = answer
             .installations
@@ -228,9 +237,22 @@ impl GitHub {
         extra.sort();
         extra.dedup();
         if extra.is_empty() {
-            Ok(answer.total_count)
+            Ok(())
         } else {
             Err(Error::TooPowerful(extra))
+        }
+    }
+
+    /// An error when the App may see the account's SSH keys, or add one, which
+    /// could push. The installations don't have to list such a permission: the
+    /// user gives it with the sign-in.
+    pub fn check_ssh_keys(&self, token: &Secret) -> Result<(), Error> {
+        let answer = self.curl.get(Endpoint::SshKeys, token);
+        match answer.map_err(Error::Network)?.status {
+            FORBIDDEN | NOT_FOUND => Ok(()),
+            OK => Err(Error::TooPowerful(vec!["git_ssh_keys".to_owned()])),
+            UNAUTHORIZED => Err(Error::Refused),
+            status => Err(unexpected_status(status)),
         }
     }
 
@@ -297,10 +319,14 @@ fn tokens(answer: &Answer) -> Result<Tokens, Error> {
     })
 }
 
+fn unexpected_status(status: u16) -> Error {
+    Error::Unexpected(format!("with status {status}"))
+}
+
 /// Reads an answer, whose text never gets into the error: it can hold a token.
 fn read<T: DeserializeOwned>(answer: &Answer) -> Result<T, Error> {
     if answer.status != OK {
-        return Err(Error::Unexpected(format!("with status {}", answer.status)));
+        return Err(unexpected_status(answer.status));
     }
     serde_json::from_slice(&answer.body)
         .map_err(|_| Error::Unexpected("something this plugin doesn't understand".to_owned()))

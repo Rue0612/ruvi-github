@@ -17,8 +17,8 @@ const FACTS: [(&str, &str); 6] = [
     ("", "approve pull requests"),
     ("Only in", "the repositories you pick on GitHub"),
     ("It can't", "merge, or push code"),
-    ("The sign-in stays", "in this plugin. Ruvi, agents and"),
-    ("", "other plugins never get it"),
+    ("The sign-in stays", "in this plugin. Ruvi's agents and"),
+    ("", "other plugins can't read it"),
 ];
 
 /// The window while GitHub waits for the code. `lost` says that the last
@@ -46,7 +46,7 @@ pub fn waiting(user_code: &str, lost: bool) -> View {
     };
     lines.extend([vec![], vec![span(status, Style::Warn)]]);
     View {
-        title: Some("Sign in".to_owned()),
+        title: Some("Sign in to GitHub".to_owned()),
         width: Some(WIDTH),
         height: Some(HEIGHT),
         lines,
