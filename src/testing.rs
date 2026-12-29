@@ -61,6 +61,16 @@ impl FakeCurl {
         self
     }
 
+    /// Makes call `n` wait for [`Self::let_go`].
+    pub fn hold(self, n: usize) -> Self {
+        fs::write(self.path(&format!("{n}.hold")), "").unwrap();
+        self
+    }
+
+    pub fn let_go(&self, n: usize) {
+        fs::remove_file(self.path(&format!("{n}.hold"))).unwrap();
+    }
+
     pub fn curl(&self) -> Curl {
         Curl::new(self.path("curl"), Some("http://127.0.0.1:9".to_owned()))
     }
