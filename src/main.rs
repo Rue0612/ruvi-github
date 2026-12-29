@@ -1,12 +1,14 @@
-//! `ruvi-github`: the GitHub sign-in of the Ruvi editor, as a plugin.
+//! `ruvi-github`: GitHub for the Ruvi editor, as a plugin: the sign-in and the
+//! list of pull requests.
 //!
-//! Ruvi starts it when one of its commands is used (`:github sign-in`).
+//! Ruvi starts it when one of its commands is used (`:github pulls`).
 
 mod account;
 mod config;
 mod curl;
 mod github;
 mod plugin;
+mod pulls;
 mod secret;
 mod sign_in;
 mod store;
@@ -17,7 +19,7 @@ mod view;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-ruvi-github: signs in to GitHub for the Ruvi editor.
+ruvi-github: GitHub for the Ruvi editor.
 
 Usage:
   ruvi-github              plugin mode (Ruvi starts this)

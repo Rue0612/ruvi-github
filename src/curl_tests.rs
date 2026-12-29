@@ -9,7 +9,10 @@ use crate::testing::{FakeCurl, secret};
 #[test]
 fn a_token_goes_in_by_stdin_and_never_as_an_argument_or_variable() {
     let fake = FakeCurl::new(&[(200, "{}")]);
-    let answer = fake.curl().get(Endpoint::User, &secret("ghu_abc")).unwrap();
+    let answer = fake
+        .curl()
+        .get(Endpoint::User, Some(&secret("ghu_abc")))
+        .unwrap();
     assert_eq!(answer.status, 200);
     assert_eq!(answer.body, b"{}");
     assert!(
@@ -26,7 +29,12 @@ fn a_token_goes_in_by_stdin_and_never_as_an_argument_or_variable() {
 
 #[test]
 fn only_https_to_the_fixed_addresses_and_no_redirects() {
+    let repository = Repository::new("Rue0612/ruvi.x").unwrap();
     let all = [
+        (
+            Endpoint::Pulls(&repository),
+            "https://api.github.com/repos/Rue0612/ruvi.x/pulls?state=open&sort=updated&direction=desc&per_page=100",
+        ),
         (Endpoint::DeviceCode, "https://github.com/login/device/code"),
         (
             Endpoint::AccessToken,
@@ -63,6 +71,31 @@ fn a_value_that_would_add_a_line_to_the_config_is_refused() {
     }
 }
 
+/// The repository comes from the project, and its name is part of an address
+/// that a token goes to.
+#[test]
+fn only_the_name_of_a_repository_gets_into_an_address() {
+    for good in ["o/r", "Rue0612/ruvi-github", "a-b/.github", "a_b/x.y"] {
+        assert!(Repository::new(good).is_some(), "{good}");
+    }
+    let long = format!("o/{}", "r".repeat(101));
+    let bad = [
+        "", "o", "/", "o/", "/r", "o/r/x", "../user", "o/..", "./r", "o/r?x=1", "o/r#x", "o/r\"",
+        "o/r\n", "o/%2e", "o/r x", "é/r", "o@h/r", &long,
+    ];
+    for bad in bad {
+        assert!(Repository::new(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn a_question_without_a_token_has_no_authorization() {
+    let fake = FakeCurl::new(&[(200, "[]")]);
+    let repository = Repository::new("o/r").unwrap();
+    fake.curl().get(Endpoint::Pulls(&repository), None).unwrap();
+    assert!(!fake.got(1, "stdin").contains("Authorization"));
+}
+
 #[test]
 fn without_ruvis_filter_nothing_is_sent() {
     let fake = FakeCurl::new(&[(200, "{}")]);
@@ -92,6 +125,10 @@ fn an_answer_larger_than_the_limit_is_dropped() {
     let fake = FakeCurl::new(&[(200, &"x".repeat(MAX_ANSWER + 1))]);
     let failed = fake.curl().post(Endpoint::DeviceCode, &[]);
     assert_eq!(failed, Err(Failure::Unreadable));
+    // A list of pull requests has all of their texts.
+    let repository = Repository::new("o/r").unwrap();
+    let list = fake.curl().get(Endpoint::Pulls(&repository), None);
+    assert_eq!(list.unwrap().body.len(), MAX_ANSWER + 1);
 }
 
 /// A one-call server; answers what it was sent.
@@ -162,7 +199,7 @@ fn the_real_curl_understands_the_config() {
 fn a_site_the_filter_refuses_is_told_apart() {
     let (port, server) = serve_once("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
     let curl = Curl::new(CURL.into(), Some(format!("http://127.0.0.1:{port}")));
-    let failed = curl.get(Endpoint::User, &secret("ghu_abc"));
+    let failed = curl.get(Endpoint::User, Some(&secret("ghu_abc")));
     assert_eq!(failed, Err(Failure::Blocked));
     let sent = server.join().unwrap();
     assert!(sent.starts_with("CONNECT api.github.com:443 "), "{sent}");
