@@ -88,9 +88,11 @@ impl fmt::Display for Error {
             Self::NoRepository => {
                 "GitHub shows no such repository: it is private, or \"origin\" has an old name"
             }
-            Self::Renamed => "the repository has another name on GitHub now: change \"origin\" to it",
+            Self::Renamed => {
+                "GitHub has another name for this repository now: change \"origin\" to it"
+            }
             Self::TooManyQuestions => {
-                "too many questions to GitHub for now: try again in an hour. With a sign-in it takes more"
+                "GitHub takes no more questions this hour: a sign-in allows more"
             }
             Self::Unexpected(what) => return write!(f, "GitHub answered {what}"),
         })
