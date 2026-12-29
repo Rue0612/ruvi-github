@@ -16,8 +16,8 @@ const ARGS: [&str; 3] = ["-q", "--config", "-"];
 /// Largest answer read, in bytes. A page of installations is the longest.
 const MAX_ANSWER: usize = 1024 * 1024;
 /// The same for a list of pull requests: 100 of them, each with a text of up
-/// to 64 KiB. They usually take 20 KiB each.
-const MAX_LIST: usize = 16 * 1024 * 1024;
+/// to 65,536 characters, which can take 256 KiB. One usually takes 20 KiB.
+const MAX_LIST: usize = 32 * 1024 * 1024;
 /// Longest part of the name of a repository.
 const MAX_NAME: usize = 100;
 /// How the filter refuses a site that isn't in `sites`.

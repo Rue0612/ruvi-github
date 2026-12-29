@@ -9,7 +9,9 @@ Accepted, 2026-12-29
 - **A sign-in is checked before each list,** as decision 0001 asks. An App that got more permissions ends the sign-in and there is no list. A sign-in of another App isn't sent.
 - **One new address,** `api.github.com/repos/{owner}/{name}/pulls`. The name is the only part that isn't fixed: two parts of letters, digits, `-`, `_` and `.`, never `.` or `..`. No redirect is followed, so a renamed repository gives a message.
 - **One call, 100 pull requests at most,** the last changed first. The answer says when there may be more.
-- **Bounded:** 16 MiB from GitHub, and 6 MiB of texts to Ruvi. The texts after that are left out, never the pull requests.
+- **Bounded:** 32 MiB from GitHub, and 8 MiB to Ruvi. Each text has its own share of that, about 70 KiB, so long ones take no room from the others. One that was cut says so.
+- **A sign-out still has the last word:** the file stays locked while a list uses the token, so a sign-out in another window waits for the answer.
+- **Two changes to decision 0001:** one address is no longer fixed, and texts of GitHub's are now shown, by Ruvi, which marks their hidden characters.
 
 **Why:** the token and the network stay in this sandbox, and the code and the screen stay in Ruvi.
 

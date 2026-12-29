@@ -10,9 +10,14 @@ use crate::curl::{Endpoint, Repository};
 use crate::github::{Error, GitHub};
 use crate::secret::Secret;
 
-/// Most bytes that the texts of all of them take in the message to Ruvi,
-/// which leaves room for the rest of it.
-const MAX_BODIES: usize = DEFAULT_MAX_MESSAGE_LEN / 4 * 3;
+/// Most bytes that the text of each one takes in the message to Ruvi. All of
+/// them together leave an eighth of it for the rest.
+const MAX_BODY: usize = DEFAULT_MAX_MESSAGE_LEN / 8 * 7 / MAX_LISTED_PULLS;
+/// The same for a title or the name of an author.
+const MAX_LINE: usize = 2048;
+/// Longest name of a branch or a commit, in bytes. Git has no longer one, and
+/// a cut one could be another.
+const MAX_REF: usize = 255;
 /// How GitHub's pages name the author of a deleted account.
 const NOBODY: &str = "ghost";
 /// What GitHub calls an author that is a program.
@@ -50,16 +55,25 @@ struct Base {
     branch: String,
 }
 
+impl Pull {
+    fn is_understood(&self) -> bool {
+        self.base.branch.len() <= MAX_REF && self.head.sha.len() <= MAX_REF
+    }
+}
+
 impl From<Pull> for PullRequestInfo {
     fn from(pull: Pull) -> Self {
         let bot = pull.user.as_ref().is_some_and(|user| user.kind == BOT);
+        let author = pull
+            .user
+            .map_or_else(|| NOBODY.to_owned(), |user| user.login);
+        let (body, body_cut) = start_of(pull.body.unwrap_or_default(), MAX_BODY);
         Self {
             number: pull.number,
-            title: pull.title,
-            body: pull.body.unwrap_or_default(),
-            author: pull
-                .user
-                .map_or_else(|| NOBODY.to_owned(), |user| user.login),
+            title: start_of(pull.title, MAX_LINE).0,
+            body,
+            body_cut,
+            author: start_of(author, MAX_LINE).0,
             bot,
             base: pull.base.branch,
             commit: pull.head.sha,
@@ -78,22 +92,41 @@ impl GitHub {
         token: Option<&Secret>,
     ) -> Result<PullRequestListResult, Error> {
         let pulls: Vec<Pull> = self.get(Endpoint::Pulls(repository), token)?;
-        let more = pulls.len() >= MAX_LISTED_PULLS;
-        let mut pulls: Vec<PullRequestInfo> = pulls.into_iter().map(Into::into).collect();
-        let mut room = MAX_BODIES;
-        for pull in &mut pulls {
-            let size = serde_json::to_string(&pull.body).map_or(usize::MAX, |body| body.len());
-            if let Some(left) = room.checked_sub(size) {
-                room = left;
-            } else {
-                pull.body.clear();
-            }
+        if !pulls.iter().all(Pull::is_understood) {
+            return Err(Error::not_understood());
         }
         Ok(PullRequestListResult {
-            pulls,
+            more: pulls.len() >= MAX_LISTED_PULLS,
             signed_in: token.is_some(),
-            more,
+            pulls: pulls
+                .into_iter()
+                .take(MAX_LISTED_PULLS)
+                .map(Into::into)
+                .collect(),
         })
+    }
+}
+
+/// As much of `text` as takes `max` bytes in JSON, and whether it was cut.
+fn start_of(mut text: String, max: usize) -> (String, bool) {
+    let mut size = 0;
+    let end = text.char_indices().find_map(|(at, c)| {
+        size += bytes_in_json(c);
+        (size > max).then_some(at)
+    });
+    if let Some(end) = end {
+        text.truncate(end);
+    }
+    (text, end.is_some())
+}
+
+/// The most that `c` takes in a JSON text.
+const fn bytes_in_json(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' => 2,
+        // As in `\u0001`.
+        '\0'..='\u{1f}' => 6,
+        _ => c.len_utf8(),
     }
 }
 

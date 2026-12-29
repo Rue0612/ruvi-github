@@ -52,8 +52,17 @@ pub enum Error {
     NoRepository,
     /// The repository has another name now.
     Renamed,
-    TooManyQuestions,
+    /// Asked too often. Someone who isn't signed in may ask less.
+    TooManyQuestions {
+        signed_in: bool,
+    },
     Unexpected(String),
+}
+
+impl Error {
+    pub fn not_understood() -> Self {
+        Self::Unexpected("something this plugin doesn't understand".to_owned())
+    }
 }
 
 impl fmt::Display for Error {
@@ -91,8 +100,11 @@ impl fmt::Display for Error {
             Self::Renamed => {
                 "GitHub has another name for this repository now: change \"origin\" to it"
             }
-            Self::TooManyQuestions => {
-                "GitHub takes no more questions this hour: a sign-in allows more"
+            Self::TooManyQuestions { signed_in: true } => {
+                "GitHub takes no more questions for now: try again later"
+            }
+            Self::TooManyQuestions { signed_in: false } => {
+                "GitHub takes no more questions for now: a sign-in allows more"
             }
             Self::Unexpected(what) => return write!(f, "GitHub answered {what}"),
         })
@@ -281,6 +293,7 @@ impl GitHub {
             FORBIDDEN if is_no_permission(&answer) => Ok(()),
             OK => Err(Error::TooPowerful(vec!["git_ssh_keys".to_owned()])),
             UNAUTHORIZED => Err(Error::Refused),
+            _ if is_rate_limit(&answer) => Err(Error::TooManyQuestions { signed_in: true }),
             status => Err(unexpected_status(status)),
         }
     }
@@ -298,8 +311,9 @@ impl GitHub {
         let answer = self.curl.get(endpoint, token).map_err(Error::Network)?;
         match (endpoint, answer.status) {
             (_, UNAUTHORIZED) => Err(Error::Refused),
-            (_, TOO_MANY) => Err(Error::TooManyQuestions),
-            (_, FORBIDDEN) if is_rate_limit(&answer) => Err(Error::TooManyQuestions),
+            _ if is_rate_limit(&answer) => Err(Error::TooManyQuestions {
+                signed_in: token.is_some(),
+            }),
             (Endpoint::Pulls(_), NOT_FOUND) => Err(Error::NoRepository),
             (Endpoint::Pulls(_), status) if MOVED.contains(&status) => Err(Error::Renamed),
             _ => read(&answer),
@@ -332,8 +346,11 @@ fn error_code(answer: &Answer) -> Option<String> {
 
 /// Whether GitHub refused because it was asked too often.
 fn is_rate_limit(answer: &Answer) -> bool {
-    serde_json::from_slice(&answer.body)
-        .is_ok_and(|answer: MessageAnswer| answer.message.contains(RATE_LIMIT))
+    let says_so = || {
+        serde_json::from_slice(&answer.body)
+            .is_ok_and(|answer: MessageAnswer| answer.message.contains(RATE_LIMIT))
+    };
+    answer.status == TOO_MANY || (answer.status == FORBIDDEN && says_so())
 }
 
 /// Whether GitHub refused because the App has no permission for it.
@@ -378,8 +395,7 @@ fn read<T: DeserializeOwned>(answer: &Answer) -> Result<T, Error> {
     if answer.status != OK {
         return Err(unexpected_status(answer.status));
     }
-    serde_json::from_slice(&answer.body)
-        .map_err(|_| Error::Unexpected("something this plugin doesn't understand".to_owned()))
+    serde_json::from_slice(&answer.body).map_err(|_| Error::not_understood())
 }
 
 #[cfg(test)]

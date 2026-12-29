@@ -23,7 +23,7 @@ use crate::config;
 use crate::curl::{CURL, Curl, Repository};
 use crate::github::{self, GitHub};
 use crate::sign_in::{Event, Session};
-use crate::store::{SignIn, Store};
+use crate::store::Store;
 
 /// Most messages to Ruvi that wait to be written.
 const MAX_PENDING_MESSAGES: usize = 64;
@@ -204,9 +204,13 @@ impl Plugin {
 
     /// The pull requests of `repository`, asked with the sign-in when there is
     /// one that this App can use.
+    ///
+    /// The file stays locked until GitHub answers, so that no token is used
+    /// after a sign-out in another window.
     fn pulls(&self, repository: &Repository) -> Result<PullRequestListResult, String> {
+        let locked = self.store.lock().map_err(|err| err.to_string())?;
         let kept = match &self.client_id {
-            Ok(client_id) => self.checked(client_id),
+            Ok(client_id) => account::check(&locked, &self.github, client_id, account::now()),
             Err(_) => Err(account::Error::SignedOut),
         };
         let kept = match kept {
@@ -218,14 +222,12 @@ impl Plugin {
             Err(err) => return Err(err.to_string()),
         };
         let token = kept.as_ref().map(|kept| &kept.access);
+        if token.is_none() {
+            // Nobody has to wait for a question without a token.
+            drop(locked);
+        }
         let list = self.github.pulls(repository, token);
         list.map_err(|err| err.to_string())
-    }
-
-    /// The kept sign-in, after GitHub took it.
-    fn checked(&self, client_id: &str) -> Result<SignIn, account::Error> {
-        let locked = self.store.lock()?;
-        account::check(&locked, &self.github, client_id, account::now())
     }
 
     fn sign_in(&self, client_id: &str) {
@@ -261,7 +263,10 @@ impl Plugin {
     }
 
     fn status(&self, client_id: &str) {
-        match self.checked(client_id) {
+        let checked = self.store.lock().map_err(account::Error::from);
+        let checked = checked
+            .and_then(|locked| account::check(&locked, &self.github, client_id, account::now()));
+        match checked {
             Ok(kept) => self.say_who(&kept.login),
             Err(err @ account::Error::GitHub(github::Error::TooPowerful(_))) => {
                 say(&self.host, Level::Error, &signed_out(&err));
