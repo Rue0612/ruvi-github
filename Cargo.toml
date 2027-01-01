@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 # Pinned to a commit of Ruvi, so it only moves when this line changes.
-ruvi-plugin-sdk = { version = "0.6.0", git = "https://github.com/Rue0612/ruvi", rev = "c620d29f4d76341fba0febd8062ab20c64b1d18c" }
+ruvi-plugin-sdk = { version = "0.6.0", git = "https://github.com/Rue0612/ruvi", rev = "aaa022fa2b0822ba5803bfc156a7c27c5a25e8ae" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

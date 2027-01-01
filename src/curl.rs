@@ -46,6 +46,8 @@ pub enum Endpoint<'a> {
     PullsOf(&'a Repository, &'a Branch),
     /// Opens a pull request.
     NewPull(&'a Repository),
+    /// Adds a comment to the pull request with this number.
+    NewComment(&'a Repository, u32),
 }
 
 /// A repository on GitHub, `owner/name`, with nothing in it that would change
@@ -115,6 +117,11 @@ impl Endpoint<'_> {
             }
             Self::NewPull(Repository(name)) => {
                 return format!("https://api.github.com/repos/{name}/pulls");
+            }
+            // For GitHub a pull request is an issue too. Its other address for
+            // comments, `reviews`, also approves.
+            Self::NewComment(Repository(name), number) => {
+                return format!("https://api.github.com/repos/{name}/issues/{number}/comments");
             }
         };
         fixed.to_owned()

@@ -1,10 +1,11 @@
 //! `ruvi-github`: GitHub for the Ruvi editor, as a plugin: the sign-in, the list
-//! of pull requests, and opening one.
+//! of pull requests, opening one, and a comment on one.
 //!
 //! Ruvi starts it when one of its commands is used (`:github pulls`), and when
-//! a review becomes a pull request.
+//! a review becomes a pull request or notes on one become a comment.
 
 mod account;
+mod comment;
 mod config;
 mod curl;
 mod github;

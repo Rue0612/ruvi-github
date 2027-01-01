@@ -25,6 +25,7 @@ Read `README.md`, `ruvi-plugin.toml` and `docs/decisions/` before changing an ar
 - Say what a change does to a security rule, looser or stricter, before anybody merges it.
 - Everything in the repository is in English.
 - Show a screenshot of every UI change before opening its PR. Put the screenshots in the PR description. Screenshots in a PR, captions included, are always in English.
+- Explain every PR that changes code, so that it reads as steps in Ruvi: put a `ruvi-review` block in its description, as Ruvi's [`:help pull-request-explanations`](https://github.com/Rue0612/ruvi/blob/main/crates/ruvi/docs/keys.md#explaining-a-pull-request-pull-request-explanations) says. After each push, bring it up to date, its `commit` too. A change that nobody explained still shows, as `Not explained`.
 - Sign every commit. Hand over a PR only when CI is green.
 
 ## Checks

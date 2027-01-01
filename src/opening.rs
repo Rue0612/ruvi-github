@@ -5,7 +5,7 @@ use ruvi_plugin_sdk::protocol::{PullRequestState, PullRequestStateResult};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::curl::{Branch, Endpoint, Repository};
+use crate::curl::{Answer, Branch, Endpoint, Repository};
 use crate::github::{
     Error, FORBIDDEN, GitHub, MOVED, NOT_FOUND, UNAUTHORIZED, is_no_permission, is_rate_limit,
     unexpected_status,
@@ -16,7 +16,7 @@ use crate::secret::Secret;
 const MAX_BODY_CHARS: usize = 65_536;
 /// Ends a description that was longer.
 const CUT_NOTICE: &str = "\n\n_The rest didn't fit here._\n";
-const CREATED: u16 = 201;
+pub const CREATED: u16 = 201;
 /// GitHub understood the pull request, and doesn't want it.
 const INVALID: u16 = 422;
 /// How GitHub calls one that is open.
@@ -120,12 +120,7 @@ impl GitHub {
             INVALID => self
                 .open_one(repository, new, token)?
                 .ok_or(Error::NotTaken),
-            UNAUTHORIZED => Err(Error::Refused),
-            _ if is_rate_limit(&answer) => Err(Error::TooManyQuestions { signed_in: true }),
-            NOT_FOUND => Err(Error::OutOfReach),
-            FORBIDDEN if is_no_permission(&answer) => Err(Error::OutOfReach),
-            status if MOVED.contains(&status) => Err(Error::Renamed),
-            status => Err(unexpected_status(status)),
+            _ => Err(not_written(&answer)),
         }
     }
 
@@ -174,6 +169,18 @@ impl GitHub {
         let mut pulls: Vec<Pull> = self.get(Endpoint::PullsOf(repository, branch), token)?;
         pulls.retain(|pull| pull.is_of(repository, branch));
         Ok(pulls)
+    }
+}
+
+/// Why GitHub didn't write what a signed-in user sent.
+pub fn not_written(answer: &Answer) -> Error {
+    match answer.status {
+        UNAUTHORIZED => Error::Refused,
+        _ if is_rate_limit(answer) => Error::TooManyQuestions { signed_in: true },
+        NOT_FOUND => Error::OutOfReach,
+        FORBIDDEN if is_no_permission(answer) => Error::OutOfReach,
+        status if MOVED.contains(&status) => Error::Renamed,
+        status => unexpected_status(status),
     }
 }
 
