@@ -13,8 +13,9 @@ use ruvi_plugin_sdk::host::{Host, HostError};
 use ruvi_plugin_sdk::protocol::{
     BrowserOpenParams, BrowserOpenResult, CommandRunParams, INTERNAL_ERROR, INVALID_PARAMS,
     InitializeParams, InitializeResult, Level, METHOD_NOT_FOUND, MessageParams, PROTOCOL_VERSION,
-    PullRequestListParams, PullRequestOpenParams, PullRequestOpenResult, PullRequestStateParams,
-    UiKeyParams, ViewRef, methods,
+    PullRequestCommentParams, PullRequestCommentResult, PullRequestListParams,
+    PullRequestOpenParams, PullRequestOpenResult, PullRequestStateParams, UiKeyParams, ViewRef,
+    methods,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -123,6 +124,7 @@ impl Plugin {
             methods::PULL_REQUEST_LIST => self.list(message),
             methods::PULL_REQUEST_OPEN => self.open(message),
             methods::PULL_REQUEST_STATE => self.state(message),
+            methods::PULL_REQUEST_COMMENT => self.comment(message),
             methods::UI_KEY => {
                 if let Some(key) = params::<UiKeyParams>(message) {
                     self.tell(Event::Key(key.view, key.action));
@@ -248,26 +250,38 @@ impl Plugin {
                     title: &wanted.title,
                     body: &wanted.body,
                 };
-                plugin.open_pull(&repository, &new)
+                let number =
+                    plugin.write(|token| plugin.github.open_pull(&repository, &new, token))?;
+                Ok(PullRequestOpenResult { number })
             })
         });
         self.answer(message, ask);
     }
 
-    /// Opens the pull request as the user. As in [`Self::read`], the file stays
-    /// locked until GitHub answers.
-    fn open_pull(
-        &self,
-        repository: &Repository,
-        new: &NewPull,
-    ) -> Result<PullRequestOpenResult, String> {
+    /// Answers `pull-request/comment`. Ruvi asks it only after the user's yes.
+    fn comment(self: &Arc<Self>, message: &Value) {
+        let wanted = params::<PullRequestCommentParams>(message);
+        let ask = wanted.and_then(|wanted| {
+            let repository = Repository::new(&wanted.repository)?;
+            Some(move |plugin: &Self| {
+                let comment = plugin.write(|token| {
+                    let (number, body) = (wanted.number, &wanted.body);
+                    plugin.github.add_comment(&repository, number, body, token)
+                })?;
+                Ok(PullRequestCommentResult { comment })
+            })
+        });
+        self.answer(message, ask);
+    }
+
+    /// Changes something on GitHub as the user. As in [`Self::read`], the file
+    /// stays locked until GitHub answers.
+    fn write<T>(&self, act: impl FnOnce(&Secret) -> Result<T, github::Error>) -> Result<T, String> {
         let client_id = self.client_id.as_ref().map_err(Clone::clone)?;
         let locked = self.store.lock().map_err(|err| err.to_string())?;
         let kept = account::check(&locked, &self.github, client_id, account::now())
             .map_err(|err| why_not(&err))?;
-        let opened = self.github.open_pull(repository, new, &kept.access);
-        let number = opened.map_err(|err| err.to_string())?;
-        Ok(PullRequestOpenResult { number })
+        act(&kept.access).map_err(|err| err.to_string())
     }
 
     /// Asks GitHub something that needs no sign-in in a public repository,

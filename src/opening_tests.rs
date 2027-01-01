@@ -35,22 +35,6 @@ fn state(pulls: &Value) -> (PullRequestState, Option<u32>) {
     (found.state, found.number)
 }
 
-/// What `curl` sends, read from its config the way `curl` reads it.
-fn sent(fake: &FakeCurl, call: usize) -> Value {
-    let config = fake.got(call, "stdin");
-    let line = config
-        .lines()
-        .find_map(|line| line.strip_prefix("data-raw = \""))
-        .unwrap();
-    let mut json = String::new();
-    let mut rest = line.strip_suffix('"').unwrap().chars();
-    while let Some(c) = rest.next() {
-        assert_ne!(c, '"', "the value ends early: {line}");
-        json.push(if c == '\\' { rest.next().unwrap() } else { c });
-    }
-    serde_json::from_str(&json).unwrap()
-}
-
 #[test]
 fn a_branch_without_one_gets_a_pull_request() {
     let fake = FakeCurl::new(&[(200, "[]"), (201, r#"{"number":7}"#)]);
@@ -58,7 +42,7 @@ fn a_branch_without_one_gets_a_pull_request() {
     assert_eq!(open(&fake, body), Ok(7));
     assert!(fake.got(1, "stdin").contains("head=o:ruvi/a&state=all"));
     assert_eq!(
-        sent(&fake, 2),
+        fake.sent(2),
         json!({ "title": "Say \"hi\" \\ bye", "head": "ruvi/a", "base": "main", "body": body })
     );
     for call in [1, 2] {

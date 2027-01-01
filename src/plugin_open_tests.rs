@@ -1,4 +1,4 @@
-//! Opening a pull request and saying how one stands, from Ruvi's question to
+//! Opening a pull request, saying how one stands and commenting on one, from Ruvi's question to
 //! the answer.
 
 use super::*;
@@ -68,6 +68,43 @@ fn a_strange_branch_is_never_asked_for() {
         let answer = ask(&mut ruvi, method, "main&state=open");
         assert_eq!(answer["error"]["code"], INVALID_PARAMS);
     }
+    assert_eq!(ruvi.fake.calls(), 0);
+    ruvi.stop();
+}
+
+fn comment(ruvi: &mut Ruvi, repository: &str) -> Value {
+    ruvi.send(
+        &json!({ "jsonrpc": "2.0", "id": 9, "method": "pull-request/comment", "params": {
+        "repository": repository, "number": 7, "body": "Notes" } }),
+    );
+    let answer = ruvi.read();
+    assert_eq!(answer["id"], 9);
+    answer
+}
+
+#[test]
+fn a_sign_in_is_checked_then_the_comment_is_sent() {
+    let made = r#"{"id":99}"#;
+    let answers = [(200, INSTALLED), (403, NO_KEYS), (201, made)];
+    let mut ruvi = Ruvi::start(FakeCurl::new(&answers));
+    ruvi.keep(&kept_today());
+    assert_eq!(
+        comment(&mut ruvi, "o/r")["result"],
+        json!({ "comment": 99 })
+    );
+    assert_eq!(ruvi.fake.sent(3), json!({ "body": "Notes" }));
+    ruvi.stop();
+}
+
+#[test]
+fn no_comment_without_a_sign_in_or_a_real_repository() {
+    let mut ruvi = Ruvi::start(FakeCurl::new(&[(200, "[]")]));
+    let answer = comment(&mut ruvi, "o/r");
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(message.contains(":github sign-in"), "{message}");
+    ruvi.keep(&kept_today());
+    let answer = comment(&mut ruvi, "o/r/../x");
+    assert_eq!(answer["error"]["code"], INVALID_PARAMS);
     assert_eq!(ruvi.fake.calls(), 0);
     ruvi.stop();
 }

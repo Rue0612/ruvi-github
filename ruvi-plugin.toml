@@ -31,9 +31,10 @@ startup = false
 # ui: the command, the sign-in window and messages.
 # open-links: GitHub's pages; Ruvi asks each time.
 # pull-requests: Ruvi says which repository the project is, shows the list, and asks
-#   for the pull request of a review that the user accepted.
+#   for the pull request of a review that the user accepted, and for a comment with
+#   the user's notes on one.
 # exec: only `/usr/bin/curl`, which talks to GitHub.
 request = ["ui", "open-links", "exec", "pull-requests"]
 # github.com signs in, api.github.com says who signed in, what the App may do and
-# which pull requests there are, and opens one.
+# which pull requests there are, opens one, and takes a comment on one.
 sites = ["github.com", "api.github.com"]

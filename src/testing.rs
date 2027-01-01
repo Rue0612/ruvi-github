@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use serde_json::Value;
+
 use crate::curl::Curl;
 use crate::secret::Secret;
 use crate::store::SignIn;
@@ -82,6 +84,22 @@ impl FakeCurl {
     /// What call `n` got: `stdin`, `args` or `env`.
     pub fn got(&self, n: usize, what: &str) -> String {
         fs::read_to_string(self.path(&format!("{n}.{what}"))).unwrap()
+    }
+
+    /// The JSON that call `n` sends, read from its config the way `curl` reads it.
+    pub fn sent(&self, n: usize) -> Value {
+        let config = self.got(n, "stdin");
+        let line = config
+            .lines()
+            .find_map(|line| line.strip_prefix("data-raw = \""))
+            .unwrap();
+        let mut json = String::new();
+        let mut rest = line.strip_suffix('"').unwrap().chars();
+        while let Some(c) = rest.next() {
+            assert_ne!(c, '"', "the value ends early: {line}");
+            json.push(if c == '\\' { rest.next().unwrap() } else { c });
+        }
+        serde_json::from_str(&json).unwrap()
     }
 
     pub fn calls(&self) -> usize {

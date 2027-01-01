@@ -105,7 +105,7 @@ impl fmt::Display for Error {
                 "GitHub shows no such repository: it is private, or \"origin\" has an old name"
             }
             Self::OutOfReach => {
-                "the App can't open pull requests in this repository: add it on github.com/settings/installations, with \"Pull requests\" on \"Read and write\""
+                "the App can't write to this repository's pull requests: add it on github.com/settings/installations, with \"Pull requests\" on \"Read and write\""
             }
             Self::OtherBase(number) => {
                 return write!(f, "#{number} of that branch is open, but into another base");
