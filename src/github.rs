@@ -53,6 +53,8 @@ pub enum Error {
     NoRepository,
     /// The App isn't in this repository, or may only read there.
     OutOfReach,
+    /// The branch has this open pull request, into another base.
+    OtherBase(u32),
     /// GitHub didn't accept the pull request.
     NotTaken,
     /// The repository has another name now.
@@ -104,6 +106,9 @@ impl fmt::Display for Error {
             }
             Self::OutOfReach => {
                 "the App can't open pull requests in this repository: add it on github.com/settings/installations, with \"Pull requests\" on \"Read and write\""
+            }
+            Self::OtherBase(number) => {
+                return write!(f, "#{number} of that branch is open, but into another base");
             }
             Self::NotTaken => {
                 "GitHub didn't accept it: look whether the branch has anything new for its base"

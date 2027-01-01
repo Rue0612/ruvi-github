@@ -47,6 +47,7 @@ struct Pull {
     state: String,
     merged_at: Option<String>,
     head: Head,
+    base: Base,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +56,12 @@ struct Head {
     branch: String,
     /// None for a copy that was deleted.
     repo: Option<Repo>,
+}
+
+#[derive(Deserialize)]
+struct Base {
+    #[serde(rename = "ref")]
+    branch: String,
 }
 
 #[derive(Deserialize)]
@@ -90,14 +97,15 @@ impl Pull {
 
 impl GitHub {
     /// The number of the open pull request of `new.branch`: the one it has, as
-    /// it is, or a new one.
+    /// it is, or a new one. An open one into another base is an error: the
+    /// user said yes to `new.base`.
     pub fn open_pull(
         &self,
         repository: &Repository,
         new: &NewPull,
         token: &Secret,
     ) -> Result<u32, Error> {
-        if let Some(number) = self.open_one(repository, new.branch, token)? {
+        if let Some(number) = self.open_one(repository, new, token)? {
             return Ok(number);
         }
         let answer = self
@@ -110,7 +118,7 @@ impl GitHub {
                 .map_err(|_| Error::not_understood()),
             // Also for a branch that got one in the meantime.
             INVALID => self
-                .open_one(repository, new.branch, token)?
+                .open_one(repository, new, token)?
                 .ok_or(Error::NotTaken),
             UNAUTHORIZED => Err(Error::Refused),
             _ if is_rate_limit(&answer) => Err(Error::TooManyQuestions { signed_in: true }),
@@ -128,7 +136,8 @@ impl GitHub {
         branch: &Branch,
         token: Option<&Secret>,
     ) -> Result<PullRequestStateResult, Error> {
-        let newest = self.newest(repository, branch, token)?;
+        let pulls = self.pulls_of(repository, branch, token)?;
+        let newest = pulls.into_iter().max_by_key(|p| (p.is_open(), p.number));
         Ok(PullRequestStateResult {
             state: newest
                 .as_ref()
@@ -140,26 +149,31 @@ impl GitHub {
     fn open_one(
         &self,
         repository: &Repository,
-        branch: &Branch,
+        new: &NewPull,
         token: &Secret,
     ) -> Result<Option<u32>, Error> {
-        let newest = self.newest(repository, branch, Some(token))?;
-        Ok(newest.filter(Pull::is_open).map(|pull| pull.number))
+        let mut open = self.pulls_of(repository, new.branch, Some(token))?;
+        open.retain(Pull::is_open);
+        if let Some(pull) = open.iter().find(|pull| pull.base.branch == new.base) {
+            return Ok(Some(pull.number));
+        }
+        match open.first() {
+            Some(pull) => Err(Error::OtherBase(pull.number)),
+            None => Ok(None),
+        }
     }
 
-    /// GitHub gives every pull request when it doesn't understand the filter,
+    /// The pull requests that `branch` has or had. GitHub gives every pull request when it doesn't understand the filter,
     /// so each one is looked at again.
-    fn newest(
+    fn pulls_of(
         &self,
         repository: &Repository,
         branch: &Branch,
         token: Option<&Secret>,
-    ) -> Result<Option<Pull>, Error> {
-        let pulls: Vec<Pull> = self.get(Endpoint::PullsOf(repository, branch), token)?;
-        Ok(pulls
-            .into_iter()
-            .filter(|pull| pull.is_of(repository, branch))
-            .max_by_key(|pull| (pull.is_open(), pull.number)))
+    ) -> Result<Vec<Pull>, Error> {
+        let mut pulls: Vec<Pull> = self.get(Endpoint::PullsOf(repository, branch), token)?;
+        pulls.retain(|pull| pull.is_of(repository, branch));
+        Ok(pulls)
     }
 }
 

@@ -10,6 +10,7 @@ const MISSING: &str = r#"{"message":"Not Found"}"#;
 fn pull(number: u32, state: &str, merged_at: Option<&str>) -> Value {
     json!({
         "number": number, "state": state, "merged_at": merged_at, "title": "T",
+        "base": { "ref": "main", "sha": "0" },
         "head": { "ref": "ruvi/a", "sha": "0", "repo": { "full_name": "O/R" } },
     })
 }
@@ -80,6 +81,22 @@ fn one_opened_in_the_same_moment_is_found() {
     let pulls = json!([pull(4, "open", None)]).to_string();
     let fake = FakeCurl::new(&[(200, "[]"), (422, INVALID), (200, &pulls)]);
     assert_eq!(open(&fake, ""), Ok(4));
+}
+
+/// The user said yes to another destination than that one has.
+#[test]
+fn one_into_another_base_is_named_and_is_no_answer() {
+    let mut elsewhere = pull(6, "open", None);
+    elsewhere["base"]["ref"] = json!("other");
+    let only = json!([elsewhere]).to_string();
+    let fake = FakeCurl::new(&[(200, &only)]);
+    let why = open(&fake, "").unwrap_err();
+    assert_eq!(why, Error::OtherBase(6));
+    assert!(why.to_string().contains("#6"), "{why}");
+    assert_eq!(fake.calls(), 1);
+    // The right one counts, also when it is older.
+    let both = json!([elsewhere, pull(4, "open", None)]).to_string();
+    assert_eq!(open(&FakeCurl::new(&[(200, &both)]), ""), Ok(4));
 }
 
 #[test]

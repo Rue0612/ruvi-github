@@ -5,7 +5,7 @@ Accepted, 2026-12-28 (Rue)
 **Decision:** the plugin answers two more questions of Ruvi's (Ruvi decision 0161): `pull-request/open` and `pull-request/state`.
 - **Only Ruvi starts it,** after the user's yes to the whole title, text and destination, and after it pushed the branch with the user's own key. No command of the plugin opens a pull request.
 - **Only for a branch that Ruvi makes,** `ruvi/` and then letters, digits and `-`. It is part of an address, so anything else is refused before a call.
-- **An open one of that branch is the answer.** Ruvi may ask twice, and the user may have edited the text, so nothing in it changes.
+- **An open one of that branch is the answer.** Ruvi may ask twice, and the user may have edited the text, so nothing in it changes. One into another base is no answer, because the user said yes to this one: the message names it.
 - **GitHub's list is checked again.** GitHub leaves out a filter that it doesn't understand, and a copy of the repository can have a branch with the same name. Only pull requests of this branch in this repository count.
 - **The sign-in is checked before each one,** as decision 0001 asks, and the file stays locked until GitHub answers. Without a sign-in nothing is sent, and the message names `:github sign-in`.
 - **How one stands can be asked without a sign-in,** in a public repository, like the list. An open one comes first, then the newest.
