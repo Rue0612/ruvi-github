@@ -3,24 +3,25 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/Rue0612/ruvi-github/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rue0612/ruvi-github/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](./Cargo.toml)
 
-GitHub for [Ruvi](https://github.com/Rue0612/ruvi). It lists the open pull requests of your project, for you to read them in Ruvi. When you accept a review, it will also open the pull request for you, without a click on GitHub.
+GitHub for [Ruvi](https://github.com/Rue0612/ruvi). It lists the open pull requests of your project, for you to read them in Ruvi. When you accept a review, it also opens the pull request for you, without a click on GitHub.
 
-> **Early stage:** there is no release yet. For now it lists pull requests and signs in; opening them comes next. Linux only.
+> **Early stage:** there is no release yet, and it needs a Ruvi newer than 0.6.0. It was never tried with the real GitHub. Linux only.
 
 ## What it can and can't do
 
 - **It never sees your code,** and can't read your project. Ruvi pushes, with your own key, and gets the code of a pull request by itself.
-- **It learns which repository your project is,** as `owner/name`, when you list its pull requests. GitHub gets the same name.
+- **It learns which repository your project is,** as `owner/name`, when you list its pull requests, or send a review to one. GitHub gets the same name.
+- **It opens a pull request only when Ruvi asks,** after your yes to the title, the text and where it goes. Ruvi pushes the code first. It never changes one that is open.
 - **It can't push or merge.** The sign-in is of a GitHub App of your own, with one permission: `Pull requests`. The plugin refuses an App that has another repository permission, such as `Contents`, or that can see your account's SSH keys.
-- **What that permission still allows,** because GitHub has no smaller one: open, edit, close, comment on and approve pull requests, dismiss reviews, ask for reviewers, lock a conversation and change labels, in the repositories you pick. The plugin does none of this yet: it only reads the list.
-- **It reaches only `github.com` and `api.github.com`,** through Ruvi's filter, and only after you list them.
+- **What that permission still allows,** because GitHub has no smaller one: open, edit, close, comment on and approve pull requests, dismiss reviews, ask for reviewers, lock a conversation and change labels, in the repositories you pick. The plugin does only the first.
+- **It reaches only `github.com` and `api.github.com`,** through Ruvi's filter, and only after you list pull requests or send a review.
 - **The sign-in stays in this plugin.** It is in `~/.local/share/ruvi/plugin-data/ruvi-github/sign-in.json`, a file only your user can read, in a folder that Ruvi closes to other plugins and to the agents it runs. It is not encrypted: a program that runs as you, outside a sandbox, can read it.
 
 ## Install
 
 It needs Ruvi, [bubblewrap](https://github.com/containers/bubblewrap) and `/usr/bin/curl`.
 
-To list the pull requests of public repositories, step 2 is enough, without `client_id`. A sign-in also lists those of private repositories, and GitHub takes more questions an hour with it.
+To list the pull requests of public repositories, step 2 is enough, without `client_id`. A sign-in also lists those of private repositories and opens pull requests, and GitHub takes more questions an hour with it.
 
 ### 1. Create your GitHub App
 
@@ -67,6 +68,12 @@ Type the code only on `github.com/login/device`, and only when you started the s
 Run `:github sign-out` before you remove the plugin: Ruvi keeps the files of a plugin it removes.
 
 The sign-in renews itself, and ends when it isn't used for 6 months.
+
+### Opening a pull request
+
+There is no command for it. Accept a review in Ruvi, in a project on GitHub, and answer `y` to its question, which says `Opened by: ruvi-github` (`:help open-pull-request` in Ruvi). The message at the end has the number and the address.
+
+Without a sign-in, or when something fails, Ruvi says why and opens GitHub's page filled in. The code is there by then, so nothing is lost. When the App isn't in the repository, add it on [its page](https://github.com/settings/installations).
 
 ## Development
 

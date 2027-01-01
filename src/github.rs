@@ -1,5 +1,6 @@
 //! What the plugin asks GitHub: the device sign-in, a fresh token, who signed
-//! in and what the App may do. The list of pull requests is in `pulls`.
+//! in and what the App may do. The list of pull requests is in `pulls`, and
+//! opening one in `opening`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -21,11 +22,11 @@ const MAX_NAME: usize = 64;
 /// GitHub's message for a call the App has no permission for.
 const NO_PERMISSION: &str = "Resource not accessible by integration";
 const OK: u16 = 200;
-const UNAUTHORIZED: u16 = 401;
-const FORBIDDEN: u16 = 403;
-const NOT_FOUND: u16 = 404;
+pub const UNAUTHORIZED: u16 = 401;
+pub const FORBIDDEN: u16 = 403;
+pub const NOT_FOUND: u16 = 404;
 /// Where a repository went that has another name now.
-const MOVED: [u16; 3] = [301, 307, 308];
+pub const MOVED: [u16; 3] = [301, 307, 308];
 const TOO_MANY: u16 = 429;
 /// In GitHub's message for too many questions, which often has status 403.
 const RATE_LIMIT: &str = "rate limit";
@@ -50,6 +51,12 @@ pub enum Error {
     UnknownApp,
     /// The repository isn't there, or GitHub doesn't say that it is.
     NoRepository,
+    /// The App isn't in this repository, or may only read there.
+    OutOfReach,
+    /// The branch has this open pull request, into another base.
+    OtherBase(u32),
+    /// GitHub didn't accept the pull request.
+    NotTaken,
     /// The repository has another name now.
     Renamed,
     /// Asked too often. Someone who isn't signed in may ask less.
@@ -96,6 +103,15 @@ impl fmt::Display for Error {
             Self::UnknownApp => "GitHub doesn't know this client_id",
             Self::NoRepository => {
                 "GitHub shows no such repository: it is private, or \"origin\" has an old name"
+            }
+            Self::OutOfReach => {
+                "the App can't open pull requests in this repository: add it on github.com/settings/installations, with \"Pull requests\" on \"Read and write\""
+            }
+            Self::OtherBase(number) => {
+                return write!(f, "#{number} of that branch is open, but into another base");
+            }
+            Self::NotTaken => {
+                "GitHub didn't accept it: look whether the branch has anything new for its base"
             }
             Self::Renamed => {
                 "GitHub has another name for this repository now: change \"origin\" to it"
@@ -183,7 +199,7 @@ struct Installation {
 }
 
 pub struct GitHub {
-    curl: Curl,
+    pub curl: Curl,
 }
 
 impl GitHub {
@@ -314,8 +330,11 @@ impl GitHub {
             _ if is_rate_limit(&answer) => Err(Error::TooManyQuestions {
                 signed_in: token.is_some(),
             }),
-            (Endpoint::Pulls(_), NOT_FOUND) => Err(Error::NoRepository),
-            (Endpoint::Pulls(_), status) if MOVED.contains(&status) => Err(Error::Renamed),
+            (Endpoint::PullsOf(..), NOT_FOUND) if token.is_some() => Err(Error::OutOfReach),
+            (Endpoint::Pulls(_) | Endpoint::PullsOf(..), NOT_FOUND) => Err(Error::NoRepository),
+            (Endpoint::Pulls(_) | Endpoint::PullsOf(..), status) if MOVED.contains(&status) => {
+                Err(Error::Renamed)
+            }
             _ => read(&answer),
         }
     }
@@ -345,7 +364,7 @@ fn error_code(answer: &Answer) -> Option<String> {
 }
 
 /// Whether GitHub refused because it was asked too often.
-fn is_rate_limit(answer: &Answer) -> bool {
+pub fn is_rate_limit(answer: &Answer) -> bool {
     let says_so = || {
         serde_json::from_slice(&answer.body)
             .is_ok_and(|answer: MessageAnswer| answer.message.contains(RATE_LIMIT))
@@ -354,7 +373,7 @@ fn is_rate_limit(answer: &Answer) -> bool {
 }
 
 /// Whether GitHub refused because the App has no permission for it.
-fn is_no_permission(answer: &Answer) -> bool {
+pub fn is_no_permission(answer: &Answer) -> bool {
     serde_json::from_slice(&answer.body)
         .is_ok_and(|answer: MessageAnswer| answer.message == NO_PERMISSION)
 }
@@ -386,7 +405,7 @@ fn tokens(answer: &Answer) -> Result<Tokens, Error> {
     })
 }
 
-fn unexpected_status(status: u16) -> Error {
+pub fn unexpected_status(status: u16) -> Error {
     Error::Unexpected(format!("with status {status}"))
 }
 

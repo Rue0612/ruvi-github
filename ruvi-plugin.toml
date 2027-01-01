@@ -4,7 +4,7 @@
 name        = "ruvi-github"
 version     = "0.1.0"
 protocol    = 1
-description = "Lists the pull requests of your project on GitHub, for you to review in Ruvi"
+description = "Lists the pull requests of your project on GitHub, and opens the ones of the reviews you accept"
 
 [run]
 # Where Ruvi puts the release executable, which is also where
@@ -30,9 +30,10 @@ startup = false
 [permissions]
 # ui: the command, the sign-in window and messages.
 # open-links: GitHub's pages; Ruvi asks each time.
-# pull-requests: Ruvi says which repository the project is, and shows the list.
+# pull-requests: Ruvi says which repository the project is, shows the list, and asks
+#   for the pull request of a review that the user accepted.
 # exec: only `/usr/bin/curl`, which talks to GitHub.
 request = ["ui", "open-links", "exec", "pull-requests"]
 # github.com signs in, api.github.com says who signed in, what the App may do and
-# which pull requests are open.
+# which pull requests there are, and opens one.
 sites = ["github.com", "api.github.com"]
