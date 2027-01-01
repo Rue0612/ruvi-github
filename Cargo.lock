@@ -43,8 +43,8 @@ dependencies = [
 
 [[package]]
 name = "ruvi-plugin-sdk"
-version = "0.3.2"
-source = "git+https://github.com/Rue0612/ruvi?rev=ad0d9bffe0b341b1075c7f6692b838c98fab5558#ad0d9bffe0b341b1075c7f6692b838c98fab5558"
+version = "0.6.0"
+source = "git+https://github.com/Rue0612/ruvi?rev=fec494e8161fd65a0e33011e22e0ab20a8ab7fc4#fec494e8161fd65a0e33011e22e0ab20a8ab7fc4"
 dependencies = [
  "serde",
  "serde_json",

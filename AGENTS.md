@@ -32,7 +32,7 @@ Read `README.md`, `ruvi-plugin.toml` and `docs/decisions/` before changing an ar
 Linux only for now: CI and releases have no other platform.
 
 - `./scripts/check.sh --fast`: formatting, 500-line file-size limit, and strict Clippy. `.githooks/pre-commit` runs the same; its header says how to install a copy. If you previously enabled `core.hooksPath`, clear it first with `git config --unset core.hooksPath`.
-- `./scripts/check.sh`: full CI parity (use `--allow-missing-tools` if Rust 1.89 or `cargo-deny` is not installed locally).
+- `./scripts/check.sh`: full CI parity (use `--allow-missing-tools` if Rust 1.90 or `cargo-deny` is not installed locally).
 
 Individual CI gates:
 
@@ -41,6 +41,6 @@ Individual CI gates:
 - `cargo clippy --all-targets --locked -- -D warnings`
 - `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --document-private-items`
 - `cargo test --locked`
-- `RUSTUP_TOOLCHAIN=1.89 cargo check --locked` (MSRV from `Cargo.toml`)
+- `RUSTUP_TOOLCHAIN=1.90 cargo check --locked` (MSRV from `Cargo.toml`)
 - `cargo deny --locked check licenses bans sources` and `cargo deny --locked check advisories`
 - `cargo build --release --locked`, `./target/release/ruvi-github --version`, and `./target/release/ruvi-github --help`
