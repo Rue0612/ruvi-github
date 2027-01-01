@@ -1,5 +1,5 @@
 //! What the plugin asks GitHub: the device sign-in, a fresh token, who signed
-//! in and what the App may do. Nothing else.
+//! in and what the App may do. The list of pull requests is in `pulls`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -24,6 +24,11 @@ const OK: u16 = 200;
 const UNAUTHORIZED: u16 = 401;
 const FORBIDDEN: u16 = 403;
 const NOT_FOUND: u16 = 404;
+/// Where a repository went that has another name now.
+const MOVED: [u16; 3] = [301, 307, 308];
+const TOO_MANY: u16 = 429;
+/// In GitHub's message for too many questions, which often has status 403.
+const RATE_LIMIT: &str = "rate limit";
 
 /// Why GitHub gave nothing to use. Its texts are for the user, and never
 /// repeat an answer that wasn't understood.
@@ -43,7 +48,21 @@ pub enum Error {
     CodeExpired,
     DeviceFlowOff,
     UnknownApp,
+    /// The repository isn't there, or GitHub doesn't say that it is.
+    NoRepository,
+    /// The repository has another name now.
+    Renamed,
+    /// Asked too often. Someone who isn't signed in may ask less.
+    TooManyQuestions {
+        signed_in: bool,
+    },
     Unexpected(String),
+}
+
+impl Error {
+    pub fn not_understood() -> Self {
+        Self::Unexpected("something this plugin doesn't understand".to_owned())
+    }
 }
 
 impl fmt::Display for Error {
@@ -75,6 +94,18 @@ impl fmt::Display for Error {
             Self::CodeExpired => "the code ended before it was used",
             Self::DeviceFlowOff => "turn on \"Enable Device Flow\" in the GitHub App",
             Self::UnknownApp => "GitHub doesn't know this client_id",
+            Self::NoRepository => {
+                "GitHub shows no such repository: it is private, or \"origin\" has an old name"
+            }
+            Self::Renamed => {
+                "GitHub has another name for this repository now: change \"origin\" to it"
+            }
+            Self::TooManyQuestions { signed_in: true } => {
+                "GitHub takes no more questions for now: try again later"
+            }
+            Self::TooManyQuestions { signed_in: false } => {
+                "GitHub takes no more questions for now: a sign-in allows more"
+            }
             Self::Unexpected(what) => return write!(f, "GitHub answered {what}"),
         })
     }
@@ -215,7 +246,7 @@ impl GitHub {
 
     /// The name of the account.
     pub fn login(&self, token: &Secret) -> Result<String, Error> {
-        let user: UserAnswer = self.get(Endpoint::User, token)?;
+        let user: UserAnswer = self.get(Endpoint::User, Some(token))?;
         // `_` is in the names that companies manage.
         let shown = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
         if !is_name(&user.login, shown) {
@@ -227,7 +258,7 @@ impl GitHub {
     /// An error when the App may do more than [`ALLOWED`] in one of its
     /// installations, or has none to look at.
     pub fn check_installations(&self, token: &Secret) -> Result<(), Error> {
-        let answer: InstallationsAnswer = self.get(Endpoint::Installations, token)?;
+        let answer: InstallationsAnswer = self.get(Endpoint::Installations, Some(token))?;
         if answer.total_count != answer.installations.len() {
             return Err(Error::Unexpected("with a list that isn't whole".to_owned()));
         }
@@ -254,7 +285,7 @@ impl GitHub {
     /// could push. The installations don't have to list such a permission: the
     /// user gives it with the sign-in.
     pub fn check_ssh_keys(&self, token: &Secret) -> Result<(), Error> {
-        let answer = self.curl.get(Endpoint::SshKeys, token);
+        let answer = self.curl.get(Endpoint::SshKeys, Some(token));
         let answer = answer.map_err(Error::Network)?;
         match answer.status {
             NOT_FOUND => Ok(()),
@@ -262,6 +293,7 @@ impl GitHub {
             FORBIDDEN if is_no_permission(&answer) => Ok(()),
             OK => Err(Error::TooPowerful(vec!["git_ssh_keys".to_owned()])),
             UNAUTHORIZED => Err(Error::Refused),
+            _ if is_rate_limit(&answer) => Err(Error::TooManyQuestions { signed_in: true }),
             status => Err(unexpected_status(status)),
         }
     }
@@ -270,12 +302,22 @@ impl GitHub {
         self.curl.post(endpoint, form).map_err(Error::Network)
     }
 
-    fn get<T: DeserializeOwned>(&self, endpoint: Endpoint, token: &Secret) -> Result<T, Error> {
+    /// Asks for a `T`, as the user when there is a token.
+    pub fn get<T: DeserializeOwned>(
+        &self,
+        endpoint: Endpoint,
+        token: Option<&Secret>,
+    ) -> Result<T, Error> {
         let answer = self.curl.get(endpoint, token).map_err(Error::Network)?;
-        if answer.status == UNAUTHORIZED {
-            return Err(Error::Refused);
+        match (endpoint, answer.status) {
+            (_, UNAUTHORIZED) => Err(Error::Refused),
+            _ if is_rate_limit(&answer) => Err(Error::TooManyQuestions {
+                signed_in: token.is_some(),
+            }),
+            (Endpoint::Pulls(_), NOT_FOUND) => Err(Error::NoRepository),
+            (Endpoint::Pulls(_), status) if MOVED.contains(&status) => Err(Error::Renamed),
+            _ => read(&answer),
         }
-        read(&answer)
     }
 }
 
@@ -300,6 +342,15 @@ fn error_code(answer: &Answer) -> Option<String> {
     serde_json::from_slice(&answer.body)
         .ok()
         .map(|answer: ErrorAnswer| answer.error)
+}
+
+/// Whether GitHub refused because it was asked too often.
+fn is_rate_limit(answer: &Answer) -> bool {
+    let says_so = || {
+        serde_json::from_slice(&answer.body)
+            .is_ok_and(|answer: MessageAnswer| answer.message.contains(RATE_LIMIT))
+    };
+    answer.status == TOO_MANY || (answer.status == FORBIDDEN && says_so())
 }
 
 /// Whether GitHub refused because the App has no permission for it.
@@ -344,8 +395,7 @@ fn read<T: DeserializeOwned>(answer: &Answer) -> Result<T, Error> {
     if answer.status != OK {
         return Err(unexpected_status(answer.status));
     }
-    serde_json::from_slice(&answer.body)
-        .map_err(|_| Error::Unexpected("something this plugin doesn't understand".to_owned()))
+    serde_json::from_slice(&answer.body).map_err(|_| Error::not_understood())
 }
 
 #[cfg(test)]

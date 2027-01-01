@@ -147,7 +147,7 @@ fn an_app_that_may_add_ssh_keys_is_refused() {
     assert_eq!(ask(), Err(keys));
     assert!(matches!(ask(), Err(Error::Unexpected(_))));
     // Too many questions is a 403 too, and says nothing about the App.
-    assert!(matches!(ask(), Err(Error::Unexpected(_))));
+    assert_eq!(ask(), Err(Error::TooManyQuestions { signed_in: true }));
     assert!(
         fake.got(1, "stdin")
             .contains("https://api.github.com/user/keys")

@@ -83,9 +83,9 @@ pub fn usable(kept: Option<SignIn>, client_id: &str, now: u64) -> Result<SignIn,
     }
 }
 
-/// Checks the kept sign-in with GitHub, renewing it when needed. Answers who
-/// is signed in.
-pub fn check(locked: &Locked, github: &GitHub, client_id: &str, now: u64) -> Result<String, Error> {
+/// Checks the kept sign-in with GitHub, renewing it when needed. Answers the
+/// one that is good now.
+pub fn check(locked: &Locked, github: &GitHub, client_id: &str, now: u64) -> Result<SignIn, Error> {
     let mut kept = usable(locked.load()?, client_id, now)?;
     if kept.access_ends <= now.saturating_add(MARGIN) {
         kept = renew(locked, github, kept, now)?;
@@ -99,7 +99,7 @@ pub fn check(locked: &Locked, github: &GitHub, client_id: &str, now: u64) -> Res
         locked.delete()?;
     }
     found?;
-    Ok(kept.login)
+    Ok(kept)
 }
 
 /// An error when the App may do anything but open pull requests.

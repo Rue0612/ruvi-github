@@ -22,7 +22,7 @@ fn setup(sign_in: &SignIn, answers: &[(u16, &str)]) -> Setup {
 }
 
 impl Setup {
-    fn check(&self) -> Result<String, Error> {
+    fn check(&self) -> Result<SignIn, Error> {
         check(&self.locked, &GitHub::new(self.fake.curl()), CLIENT, NOW)
     }
 }
@@ -32,8 +32,7 @@ const REVOKED: &str = r#"{"error":"bad_refresh_token"}"#;
 #[test]
 fn a_good_token_is_used_as_it_is() {
     let setup = setup(&signed_in(), &[(200, INSTALLED), (403, NO_KEYS)]);
-    let login = setup.check().unwrap();
-    assert_eq!(login, "octocat");
+    assert_eq!(setup.check().unwrap(), signed_in());
     assert_eq!(setup.fake.calls(), 2);
 }
 
@@ -44,7 +43,8 @@ fn a_token_about_to_end_is_renewed_and_saved_before_its_use() {
         ..signed_in()
     };
     let setup = setup(&old, &[(200, TOKENS), (200, INSTALLED), (403, NO_KEYS)]);
-    setup.check().unwrap();
+    let used = setup.check().unwrap();
+    assert_eq!(used.access, secret("ghu_new"));
     assert!(setup.fake.got(2, "stdin").contains("Bearer ghu_new"));
     let kept = setup.locked.load().unwrap().unwrap();
     assert_eq!(kept.refresh, secret("ghr_new"));

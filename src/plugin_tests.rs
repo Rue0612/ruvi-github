@@ -109,6 +109,8 @@ impl Ruvi {
     }
 }
 
+const ONE_PULL: &str = r#"[{"number":426,"title":"T","body":null,"user":{"login":"a","type":"User"},"draft":false,"updated_at":"2026-12-29T03:44:05Z","head":{"sha":"0"},"base":{"ref":"main"}}]"#;
+
 /// A sign-in with tokens that are good today, not at the tests' `NOW`.
 fn kept_today() -> SignIn {
     SignIn {
@@ -382,7 +384,7 @@ fn a_wrong_word_or_config_is_answered_as_an_error() {
     let mut ruvi = Ruvi::with_config(FakeCurl::new(&[]), &json!({}));
     let error = |answer: Value| answer["error"]["message"].as_str().unwrap().to_owned();
     for args in ["", "push", "sign-in now"] {
-        assert!(error(ruvi.run(args)).contains("sign-in, sign-out or status"));
+        assert!(error(ruvi.run(args)).contains("pulls, sign-in, sign-out or status"));
     }
     assert!(error(ruvi.run("sign-in")).contains("set client_id"));
     ruvi.stop();
@@ -395,3 +397,6 @@ fn a_call_the_plugin_does_not_know_is_refused() {
     assert_eq!(ruvi.read()["error"]["code"], METHOD_NOT_FOUND);
     ruvi.stop();
 }
+
+#[path = "plugin_list_tests.rs"]
+mod list;

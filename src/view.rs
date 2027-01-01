@@ -54,6 +54,7 @@ pub fn waiting(user_code: &str, lost: bool) -> View {
             key: "o".to_owned(),
             action: OPEN_PAGE.to_owned(),
             desc: "open the page in the browser".to_owned(),
+            ..ViewKey::default()
         }],
         ..View::default()
     }
