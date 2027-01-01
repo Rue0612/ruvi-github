@@ -11,16 +11,16 @@ use std::time::Duration;
 use ruvi_plugin_sdk::framing::{read_message, write_message};
 use ruvi_plugin_sdk::host::{Host, HostError};
 use ruvi_plugin_sdk::protocol::{
-    BrowserOpenParams, BrowserOpenResult, CommandRunParams, INVALID_PARAMS, InitializeParams,
-    InitializeResult, Level, METHOD_NOT_FOUND, MessageParams, PROTOCOL_VERSION, UiKeyParams,
-    ViewRef, methods,
+    BrowserOpenParams, BrowserOpenResult, CommandRunParams, INTERNAL_ERROR, INVALID_PARAMS,
+    InitializeParams, InitializeResult, Level, METHOD_NOT_FOUND, MessageParams, PROTOCOL_VERSION,
+    PullRequestListParams, PullRequestListResult, UiKeyParams, ViewRef, methods,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::account;
 use crate::config;
-use crate::curl::{CURL, Curl};
+use crate::curl::{CURL, Curl, Repository};
 use crate::github::{self, GitHub};
 use crate::sign_in::{Event, Session};
 use crate::store::Store;
@@ -116,6 +116,7 @@ impl Plugin {
                 self.host.respond(&message["id"], answer);
                 job.map(thread::spawn);
             }
+            methods::PULL_REQUEST_LIST => self.list(message),
             methods::UI_KEY => {
                 if let Some(key) = params::<UiKeyParams>(message) {
                     self.tell(Event::Key(key.view, key.action));
@@ -154,6 +155,7 @@ impl Plugin {
         let client_id = || self.client_id.clone().map_err(|err| refused(&err));
         let plugin = Arc::clone(self);
         match run.as_ref().map_or("", |run| run.args.as_str()) {
+            "pulls" => Ok(Box::new(move || plugin.browse())),
             "sign-in" => {
                 let client_id = client_id()?;
                 Ok(Box::new(move || plugin.sign_in(&client_id)))
@@ -163,8 +165,69 @@ impl Plugin {
                 let client_id = client_id()?;
                 Ok(Box::new(move || plugin.status(&client_id)))
             }
-            _ => Err(refused("use :github sign-in, sign-out or status")),
+            _ => Err(refused("use :github pulls, sign-in, sign-out or status")),
         }
+    }
+
+    /// Has Ruvi show the list. It then asks for it, with the repository.
+    fn browse(&self) {
+        let shown: Result<Value, HostError> = self
+            .host
+            .request(methods::PULL_REQUEST_BROWSE, &Value::Null);
+        if let Err(err) = shown {
+            let message = format!("couldn't show the pull requests: {}", err.message);
+            say(&self.host, Level::Warn, &message);
+        }
+    }
+
+    /// Answers `pull-request/list` from a thread.
+    fn list(self: &Arc<Self>, message: &Value) {
+        let id = message["id"].clone();
+        let wanted = params::<PullRequestListParams>(message);
+        let Some(repository) = wanted.and_then(|wanted| Repository::new(&wanted.repository)) else {
+            let error = HostError {
+                code: INVALID_PARAMS,
+                message: "that isn't a repository on GitHub".to_owned(),
+            };
+            return self.host.respond(&id, Err(error));
+        };
+        let plugin = Arc::clone(self);
+        thread::spawn(move || {
+            let answer = plugin.pulls(&repository);
+            let answer = answer.map(|list| json!(list)).map_err(|message| HostError {
+                code: INTERNAL_ERROR,
+                message,
+            });
+            plugin.host.respond(&id, answer);
+        });
+    }
+
+    /// The pull requests of `repository`, asked with the sign-in when there is
+    /// one that this App can use.
+    ///
+    /// The file stays locked until GitHub answers, so that no token is used
+    /// after a sign-out in another window.
+    fn pulls(&self, repository: &Repository) -> Result<PullRequestListResult, String> {
+        let locked = self.store.lock().map_err(|err| err.to_string())?;
+        let kept = match &self.client_id {
+            Ok(client_id) => account::check(&locked, &self.github, client_id, account::now()),
+            Err(_) => Err(account::Error::SignedOut),
+        };
+        let kept = match kept {
+            Ok(kept) => Some(kept),
+            Err(account::Error::SignedOut | account::Error::OtherApp) => None,
+            Err(err @ account::Error::GitHub(github::Error::TooPowerful(_))) => {
+                return Err(signed_out(&err));
+            }
+            Err(err) => return Err(err.to_string()),
+        };
+        let token = kept.as_ref().map(|kept| &kept.access);
+        if token.is_none() {
+            // Nobody has to wait for a question without a token.
+            drop(locked);
+        }
+        let list = self.github.pulls(repository, token);
+        list.map_err(|err| err.to_string())
     }
 
     fn sign_in(&self, client_id: &str) {
@@ -204,9 +267,9 @@ impl Plugin {
         let checked = checked
             .and_then(|locked| account::check(&locked, &self.github, client_id, account::now()));
         match checked {
-            Ok(login) => self.say_who(&login),
+            Ok(kept) => self.say_who(&kept.login),
             Err(err @ account::Error::GitHub(github::Error::TooPowerful(_))) => {
-                say(&self.host, Level::Error, &format!("signed out: {err}"));
+                say(&self.host, Level::Error, &signed_out(&err));
             }
             Err(err) => say(&self.host, Level::Warn, &err.to_string()),
         }
@@ -253,6 +316,11 @@ impl Plugin {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Why a sign-in is gone.
+fn signed_out(err: &account::Error) -> String {
+    format!("signed out: {err}")
 }
 
 /// Has Ruvi ask the user to open a page, and waits for the answer.

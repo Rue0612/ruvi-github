@@ -3,21 +3,24 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/Rue0612/ruvi-github/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rue0612/ruvi-github/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](./Cargo.toml)
 
-GitHub for [Ruvi](https://github.com/Rue0612/ruvi). When you accept a review, it will open the pull request for you, without a click on GitHub.
+GitHub for [Ruvi](https://github.com/Rue0612/ruvi). It lists the open pull requests of your project, for you to read them in Ruvi. When you accept a review, it will also open the pull request for you, without a click on GitHub.
 
-> **Early stage:** there is no release yet. For now it signs in and nothing else; opening pull requests comes next. Linux only.
+> **Early stage:** there is no release yet. For now it lists pull requests and signs in; opening them comes next. Linux only.
 
 ## What it can and can't do
 
-- **It never sees your code,** and can't read your project. Ruvi pushes, with your own key.
+- **It never sees your code,** and can't read your project. Ruvi pushes, with your own key, and gets the code of a pull request by itself.
+- **It learns which repository your project is,** as `owner/name`, when you list its pull requests. GitHub gets the same name.
 - **It can't push or merge.** The sign-in is of a GitHub App of your own, with one permission: `Pull requests`. The plugin refuses an App that has another repository permission, such as `Contents`, or that can see your account's SSH keys.
-- **What that permission still allows,** because GitHub has no smaller one: open, edit, close, comment on and approve pull requests, dismiss reviews, ask for reviewers, lock a conversation and change labels, in the repositories you pick. The plugin does none of this yet.
+- **What that permission still allows,** because GitHub has no smaller one: open, edit, close, comment on and approve pull requests, dismiss reviews, ask for reviewers, lock a conversation and change labels, in the repositories you pick. The plugin does none of this yet: it only reads the list.
 - **It reaches only `github.com` and `api.github.com`,** through Ruvi's filter, and only after you list them.
 - **The sign-in stays in this plugin.** It is in `~/.local/share/ruvi/plugin-data/ruvi-github/sign-in.json`, a file only your user can read, in a folder that Ruvi closes to other plugins and to the agents it runs. It is not encrypted: a program that runs as you, outside a sandbox, can read it.
 
 ## Install
 
 It needs Ruvi, [bubblewrap](https://github.com/containers/bubblewrap) and `/usr/bin/curl`.
+
+To list the pull requests of public repositories, step 2 is enough, without `client_id`. A sign-in also lists those of private repositories, and GitHub takes more questions an hour with it.
 
 ### 1. Create your GitHub App
 
@@ -41,11 +44,11 @@ In `~/.config/ruvi/config.toml`, then run `ruvi --sync`:
 [plugin.ruvi-github]
 url     = "https://github.com/Rue0612/ruvi-github"
 version = "0.1"
-allow   = ["ui", "open-links", "exec"]
+allow   = ["ui", "open-links", "exec", "pull-requests"]
 sites   = ["github.com", "api.github.com"]
 
 [plugin.ruvi-github.config]
-client_id = "Iv23..."   # your App's Client ID
+client_id = "Iv23..."   # your App's Client ID, only to sign in
 ```
 
 `exec` is for `curl`, which makes the calls.
@@ -54,6 +57,7 @@ client_id = "Iv23..."   # your App's Client ID
 
 | Command | Does |
 | :--- | :--- |
+| `:github pulls` | Lists the open pull requests of the project, the last changed first, up to 100. `Enter` reads one (`:help pull-requests` in Ruvi) |
 | `:github sign-in` | Shows a code to type on GitHub's page. `o` opens the page, and `Esc` cancels |
 | `:github status` | Checks the sign-in with GitHub, and says who is signed in |
 | `:github sign-out` | Deletes the sign-in from this computer. GitHub keeps the access until you revoke it on [its page](https://github.com/settings/apps/authorizations), which the plugin offers to open |

@@ -15,12 +15,17 @@ pub const CURL: &str = "/usr/bin/curl";
 const ARGS: [&str; 3] = ["-q", "--config", "-"];
 /// Largest answer read, in bytes. A page of installations is the longest.
 const MAX_ANSWER: usize = 1024 * 1024;
+/// The same for a list of pull requests: 100 of them, each with a text of up
+/// to 65,536 characters, which can take 256 KiB. One usually takes 20 KiB.
+const MAX_LIST: usize = 32 * 1024 * 1024;
+/// Longest part of the name of a repository.
+const MAX_NAME: usize = 100;
 /// How the filter refuses a site that isn't in `sites`.
 const FILTER_REFUSED: &str = "403";
 
 /// Every address the plugin can call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Endpoint {
+pub enum Endpoint<'a> {
     /// Starts a sign-in.
     DeviceCode,
     /// Gives the tokens of a sign-in, or new ones for an old one.
@@ -31,16 +36,51 @@ pub enum Endpoint {
     Installations,
     /// The account's SSH keys, which the App must not see.
     SshKeys,
+    /// The open pull requests of a repository.
+    Pulls(&'a Repository),
 }
 
-impl Endpoint {
-    const fn url(self) -> &'static str {
-        match self {
+/// A repository on GitHub, `owner/name`, with nothing in it that would change
+/// the address it becomes part of.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Repository(String);
+
+impl Repository {
+    /// `None` when `name` isn't the name of a repository.
+    pub fn new(name: &str) -> Option<Self> {
+        let allowed = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+        let is_part = |part: &str| {
+            (1..=MAX_NAME).contains(&part.len())
+                && part.bytes().all(allowed)
+                && ![".", ".."].contains(&part)
+        };
+        let (owner, repository) = name.split_once('/')?;
+        (is_part(owner) && is_part(repository)).then(|| Self(name.to_owned()))
+    }
+}
+
+impl Endpoint<'_> {
+    fn url(self) -> String {
+        let fixed = match self {
             Self::DeviceCode => "https://github.com/login/device/code",
             Self::AccessToken => "https://github.com/login/oauth/access_token",
             Self::User => "https://api.github.com/user",
             Self::Installations => "https://api.github.com/user/installations?per_page=100",
             Self::SshKeys => "https://api.github.com/user/keys?per_page=1",
+            Self::Pulls(Repository(name)) => {
+                return format!(
+                    "https://api.github.com/repos/{name}/pulls?state=open&sort=updated&direction=desc&per_page=100"
+                );
+            }
+        };
+        fixed.to_owned()
+    }
+
+    /// The largest answer that is read.
+    const fn limit(self) -> usize {
+        match self {
+            Self::Pulls(_) => MAX_LIST,
+            _ => MAX_ANSWER,
         }
     }
 }
@@ -81,15 +121,15 @@ impl Curl {
 
     /// Sends a form, with no token.
     pub fn post(&self, endpoint: Endpoint, form: &[(&str, &str)]) -> Result<Answer, Failure> {
-        self.call(config(endpoint, None, form))
+        self.call(config(endpoint, None, form), endpoint.limit())
     }
 
-    /// Asks something as the user.
-    pub fn get(&self, endpoint: Endpoint, token: &Secret) -> Result<Answer, Failure> {
-        self.call(config(endpoint, Some(token), &[]))
+    /// Asks something, as the user when there is a token.
+    pub fn get(&self, endpoint: Endpoint, token: Option<&Secret>) -> Result<Answer, Failure> {
+        self.call(config(endpoint, token, &[]), endpoint.limit())
     }
 
-    fn call(&self, config: Option<String>) -> Result<Answer, Failure> {
+    fn call(&self, config: Option<String>, limit: usize) -> Result<Answer, Failure> {
         let config = config.ok_or(Failure::Unreadable)?;
         let proxy = self.proxy.as_ref().ok_or(Failure::NoFilter)?;
         let mut child = Command::new(&self.program)
@@ -101,30 +141,28 @@ impl Curl {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| Failure::NoCurl)?;
-        let output = exchange(&mut child, &config);
-        if !matches!(&output, Ok(output) if output.len() <= MAX_ANSWER) {
+        let output = exchange(&mut child, &config, limit);
+        if !matches!(&output, Ok(output) if output.len() <= limit) {
             let _ = child.kill();
         }
         let done = child.wait().is_ok_and(|status| status.success());
         let output = output.map_err(|_| Failure::Unreachable)?;
-        if output.len() > MAX_ANSWER {
+        if output.len() > limit {
             return Err(Failure::Unreadable);
         }
         parse(&output, done)
     }
 }
 
-/// Gives `curl` its config and reads what it prints, a little over the limit
-/// at most.
-fn exchange(child: &mut Child, config: &str) -> io::Result<Vec<u8>> {
+/// Gives `curl` its config and reads what it prints, a little over `limit` at
+/// most.
+fn exchange(child: &mut Child, config: &str, limit: usize) -> io::Result<Vec<u8>> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(config.as_bytes())?;
     }
     let mut output = Vec::new();
     if let Some(stdout) = child.stdout.take() {
-        stdout
-            .take(MAX_ANSWER as u64 + 1)
-            .read_to_end(&mut output)?;
+        stdout.take(limit as u64 + 1).read_to_end(&mut output)?;
     }
     Ok(output)
 }

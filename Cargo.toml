@@ -4,13 +4,13 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.89"
-description = "GitHub for the Ruvi editor: signs in with one small permission, to open the pull requests of the reviews you accept"
+description = "GitHub for the Ruvi editor: lists the pull requests of your project, and signs in with one small permission"
 repository = "https://github.com/Rue0612/ruvi-github"
 publish = false
 
 [dependencies]
-# Pinned to a commit on Ruvi's main, so it only moves when this line changes.
-ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "29a46d03f7395cdc6159581eef05f5e987167a78" }
+# Pinned to a commit of Ruvi, so it only moves when this line changes.
+ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "ad0d9bffe0b341b1075c7f6692b838c98fab5558" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
