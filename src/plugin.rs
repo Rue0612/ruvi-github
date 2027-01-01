@@ -13,15 +13,19 @@ use ruvi_plugin_sdk::host::{Host, HostError};
 use ruvi_plugin_sdk::protocol::{
     BrowserOpenParams, BrowserOpenResult, CommandRunParams, INTERNAL_ERROR, INVALID_PARAMS,
     InitializeParams, InitializeResult, Level, METHOD_NOT_FOUND, MessageParams, PROTOCOL_VERSION,
-    PullRequestListParams, PullRequestListResult, UiKeyParams, ViewRef, methods,
+    PullRequestListParams, PullRequestOpenParams, PullRequestOpenResult, PullRequestStateParams,
+    UiKeyParams, ViewRef, methods,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::account;
 use crate::config;
-use crate::curl::{CURL, Curl, Repository};
+use crate::curl::{Branch, CURL, Curl, Repository};
 use crate::github::{self, GitHub};
+use crate::opening::NewPull;
+use crate::secret::Secret;
 use crate::sign_in::{Event, Session};
 use crate::store::Store;
 
@@ -117,6 +121,8 @@ impl Plugin {
                 job.map(thread::spawn);
             }
             methods::PULL_REQUEST_LIST => self.list(message),
+            methods::PULL_REQUEST_OPEN => self.open(message),
+            methods::PULL_REQUEST_STATE => self.state(message),
             methods::UI_KEY => {
                 if let Some(key) = params::<UiKeyParams>(message) {
                     self.tell(Event::Key(key.view, key.action));
@@ -180,34 +186,99 @@ impl Plugin {
         }
     }
 
-    /// Answers `pull-request/list` from a thread.
-    fn list(self: &Arc<Self>, message: &Value) {
+    /// Answers from a thread with what `ask` gets, or with a refusal when what
+    /// Ruvi sent makes no address of GitHub's.
+    fn answer<T: Serialize + 'static>(
+        self: &Arc<Self>,
+        message: &Value,
+        ask: Option<impl FnOnce(&Self) -> Result<T, String> + Send + 'static>,
+    ) {
         let id = message["id"].clone();
-        let wanted = params::<PullRequestListParams>(message);
-        let Some(repository) = wanted.and_then(|wanted| Repository::new(&wanted.repository)) else {
+        let Some(ask) = ask else {
             let error = HostError {
                 code: INVALID_PARAMS,
-                message: "that isn't a repository on GitHub".to_owned(),
+                message: "that isn't a repository or a branch on GitHub".to_owned(),
             };
             return self.host.respond(&id, Err(error));
         };
         let plugin = Arc::clone(self);
         thread::spawn(move || {
-            let answer = plugin.pulls(&repository);
-            let answer = answer.map(|list| json!(list)).map_err(|message| HostError {
-                code: INTERNAL_ERROR,
-                message,
-            });
+            let answer = ask(&plugin);
+            let answer = answer
+                .map(|found| json!(found))
+                .map_err(|message| HostError {
+                    code: INTERNAL_ERROR,
+                    message,
+                });
             plugin.host.respond(&id, answer);
         });
     }
 
-    /// The pull requests of `repository`, asked with the sign-in when there is
-    /// one that this App can use.
+    /// Answers `pull-request/list`.
+    fn list(self: &Arc<Self>, message: &Value) {
+        let wanted = params::<PullRequestListParams>(message)
+            .and_then(|wanted| Repository::new(&wanted.repository));
+        let ask = wanted.map(|repository| {
+            move |plugin: &Self| plugin.read(|token| plugin.github.pulls(&repository, token))
+        });
+        self.answer(message, ask);
+    }
+
+    /// Answers `pull-request/state`.
+    fn state(self: &Arc<Self>, message: &Value) {
+        let wanted = params::<PullRequestStateParams>(message)
+            .and_then(|wanted| place(&wanted.repository, &wanted.branch));
+        let ask = wanted.map(|(repository, branch)| {
+            move |plugin: &Self| {
+                plugin.read(|token| plugin.github.pull_state(&repository, &branch, token))
+            }
+        });
+        self.answer(message, ask);
+    }
+
+    /// Answers `pull-request/open`. Ruvi asks it only after the user's yes.
+    fn open(self: &Arc<Self>, message: &Value) {
+        let wanted = params::<PullRequestOpenParams>(message);
+        let ask = wanted.and_then(|wanted| {
+            let (repository, branch) = place(&wanted.repository, &wanted.branch)?;
+            Some(move |plugin: &Self| {
+                let new = NewPull {
+                    base: &wanted.base,
+                    branch: &branch,
+                    title: &wanted.title,
+                    body: &wanted.body,
+                };
+                plugin.open_pull(&repository, &new)
+            })
+        });
+        self.answer(message, ask);
+    }
+
+    /// Opens the pull request as the user. As in [`Self::read`], the file stays
+    /// locked until GitHub answers.
+    fn open_pull(
+        &self,
+        repository: &Repository,
+        new: &NewPull,
+    ) -> Result<PullRequestOpenResult, String> {
+        let client_id = self.client_id.as_ref().map_err(Clone::clone)?;
+        let locked = self.store.lock().map_err(|err| err.to_string())?;
+        let kept = account::check(&locked, &self.github, client_id, account::now())
+            .map_err(|err| why_not(&err))?;
+        let opened = self.github.open_pull(repository, new, &kept.access);
+        let number = opened.map_err(|err| err.to_string())?;
+        Ok(PullRequestOpenResult { number })
+    }
+
+    /// Asks GitHub something that needs no sign-in in a public repository,
+    /// with the one there is when this App can use it.
     ///
     /// The file stays locked until GitHub answers, so that no token is used
     /// after a sign-out in another window.
-    fn pulls(&self, repository: &Repository) -> Result<PullRequestListResult, String> {
+    fn read<T>(
+        &self,
+        ask: impl FnOnce(Option<&Secret>) -> Result<T, github::Error>,
+    ) -> Result<T, String> {
         let locked = self.store.lock().map_err(|err| err.to_string())?;
         let kept = match &self.client_id {
             Ok(client_id) => account::check(&locked, &self.github, client_id, account::now()),
@@ -216,18 +287,14 @@ impl Plugin {
         let kept = match kept {
             Ok(kept) => Some(kept),
             Err(account::Error::SignedOut | account::Error::OtherApp) => None,
-            Err(err @ account::Error::GitHub(github::Error::TooPowerful(_))) => {
-                return Err(signed_out(&err));
-            }
-            Err(err) => return Err(err.to_string()),
+            Err(err) => return Err(why_not(&err)),
         };
         let token = kept.as_ref().map(|kept| &kept.access);
         if token.is_none() {
             // Nobody has to wait for a question without a token.
             drop(locked);
         }
-        let list = self.github.pulls(repository, token);
-        list.map_err(|err| err.to_string())
+        ask(token).map_err(|err| err.to_string())
     }
 
     fn sign_in(&self, client_id: &str) {
@@ -268,10 +335,13 @@ impl Plugin {
             .and_then(|locked| account::check(&locked, &self.github, client_id, account::now()));
         match checked {
             Ok(kept) => self.say_who(&kept.login),
-            Err(err @ account::Error::GitHub(github::Error::TooPowerful(_))) => {
-                say(&self.host, Level::Error, &signed_out(&err));
+            Err(err) => {
+                let level = match err {
+                    account::Error::GitHub(github::Error::TooPowerful(_)) => Level::Error,
+                    _ => Level::Warn,
+                };
+                say(&self.host, level, &why_not(&err));
             }
-            Err(err) => say(&self.host, Level::Warn, &err.to_string()),
         }
     }
 
@@ -318,9 +388,17 @@ impl Plugin {
     }
 }
 
-/// Why a sign-in is gone.
-fn signed_out(err: &account::Error) -> String {
-    format!("signed out: {err}")
+/// Why the sign-in can't be used. One of an App that may do too much is gone.
+fn why_not(err: &account::Error) -> String {
+    match err {
+        account::Error::GitHub(github::Error::TooPowerful(_)) => format!("signed out: {err}"),
+        _ => err.to_string(),
+    }
+}
+
+/// Where a pull request is, when both names can be part of an address.
+fn place(repository: &str, branch: &str) -> Option<(Repository, Branch)> {
+    Some((Repository::new(repository)?, Branch::new(branch)?))
 }
 
 /// Has Ruvi ask the user to open a page, and waits for the answer.

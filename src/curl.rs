@@ -6,6 +6,8 @@ use std::io::{self, Read, Write as _};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
+use serde_json::Value;
+
 use crate::secret::Secret;
 
 /// The system's own `curl`, not one that comes first in `$PATH`.
@@ -18,7 +20,9 @@ const MAX_ANSWER: usize = 1024 * 1024;
 /// The same for a list of pull requests: 100 of them, each with a text of up
 /// to 65,536 characters, which can take 256 KiB. One usually takes 20 KiB.
 const MAX_LIST: usize = 32 * 1024 * 1024;
-/// Longest part of the name of a repository.
+/// How the name of each branch starts that Ruvi makes.
+const BRANCH_PREFIX: &str = "ruvi/";
+/// Longest part of the name of a repository or a branch.
 const MAX_NAME: usize = 100;
 /// How the filter refuses a site that isn't in `sites`.
 const FILTER_REFUSED: &str = "403";
@@ -38,6 +42,10 @@ pub enum Endpoint<'a> {
     SshKeys,
     /// The open pull requests of a repository.
     Pulls(&'a Repository),
+    /// The pull requests that a branch of the repository has or had.
+    PullsOf(&'a Repository, &'a Branch),
+    /// Opens a pull request.
+    NewPull(&'a Repository),
 }
 
 /// A repository on GitHub, `owner/name`, with nothing in it that would change
@@ -57,6 +65,33 @@ impl Repository {
         let (owner, repository) = name.split_once('/')?;
         (is_part(owner) && is_part(repository)).then(|| Self(name.to_owned()))
     }
+
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+
+    fn owner(&self) -> &str {
+        self.0.split('/').next().unwrap_or_default()
+    }
+}
+
+/// A branch that Ruvi makes for a pull request, `ruvi/<name>`, with nothing in
+/// it that would change the address it becomes part of.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Branch(String);
+
+impl Branch {
+    /// `None` when `name` isn't the name of such a branch.
+    pub fn new(name: &str) -> Option<Self> {
+        let allowed = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+        let own = name.strip_prefix(BRANCH_PREFIX)?;
+        let is_own = (1..=MAX_NAME).contains(&own.len()) && own.bytes().all(allowed);
+        is_own.then(|| Self(name.to_owned()))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0
+    }
 }
 
 impl Endpoint<'_> {
@@ -72,6 +107,15 @@ impl Endpoint<'_> {
                     "https://api.github.com/repos/{name}/pulls?state=open&sort=updated&direction=desc&per_page=100"
                 );
             }
+            Self::PullsOf(repository, Branch(branch)) => {
+                let (name, owner) = (repository.name(), repository.owner());
+                return format!(
+                    "https://api.github.com/repos/{name}/pulls?head={owner}:{branch}&state=all&sort=created&direction=desc&per_page=100"
+                );
+            }
+            Self::NewPull(Repository(name)) => {
+                return format!("https://api.github.com/repos/{name}/pulls");
+            }
         };
         fixed.to_owned()
     }
@@ -79,7 +123,7 @@ impl Endpoint<'_> {
     /// The largest answer that is read.
     const fn limit(self) -> usize {
         match self {
-            Self::Pulls(_) => MAX_LIST,
+            Self::Pulls(_) | Self::PullsOf(..) => MAX_LIST,
             _ => MAX_ANSWER,
         }
     }
@@ -127,6 +171,16 @@ impl Curl {
     /// Asks something, as the user when there is a token.
     pub fn get(&self, endpoint: Endpoint, token: Option<&Secret>) -> Result<Answer, Failure> {
         self.call(config(endpoint, token, &[]), endpoint.limit())
+    }
+
+    /// Sends JSON, as the user.
+    pub fn send(
+        &self,
+        endpoint: Endpoint,
+        token: &Secret,
+        json: &Value,
+    ) -> Result<Answer, Failure> {
+        self.call(json_config(endpoint, token, json), endpoint.limit())
     }
 
     fn call(&self, config: Option<String>, limit: usize) -> Result<Answer, Failure> {
@@ -221,6 +275,18 @@ fn config(endpoint: Endpoint, token: Option<&Secret>, form: &[(&str, &str)]) -> 
         }
         let _ = writeln!(text, "data-urlencode = \"{name}={value}\"");
     }
+    Some(text)
+}
+
+/// The config of a call that sends `json`. Its text has no line breaks, which
+/// JSON writes as `\n`. `data-raw` never reads a file, whatever it starts with.
+fn json_config(endpoint: Endpoint, token: &Secret, json: &Value) -> Option<String> {
+    let mut text = config(endpoint, Some(token), &[])?;
+    let json = json.to_string().replace('\\', r"\\").replace('"', "\\\"");
+    let _ = writeln!(
+        text,
+        "header = \"Content-Type: application/json\"\ndata-raw = \"{json}\""
+    );
     Some(text)
 }
 

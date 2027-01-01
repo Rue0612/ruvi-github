@@ -30,7 +30,16 @@ fn a_token_goes_in_by_stdin_and_never_as_an_argument_or_variable() {
 #[test]
 fn only_https_to_the_fixed_addresses_and_no_redirects() {
     let repository = Repository::new("Rue0612/ruvi.x").unwrap();
+    let branch = Branch::new("ruvi/a-2").unwrap();
     let all = [
+        (
+            Endpoint::PullsOf(&repository, &branch),
+            "https://api.github.com/repos/Rue0612/ruvi.x/pulls?head=Rue0612:ruvi/a-2&state=all&sort=created&direction=desc&per_page=100",
+        ),
+        (
+            Endpoint::NewPull(&repository),
+            "https://api.github.com/repos/Rue0612/ruvi.x/pulls",
+        ),
         (
             Endpoint::Pulls(&repository),
             "https://api.github.com/repos/Rue0612/ruvi.x/pulls?state=open&sort=updated&direction=desc&per_page=100",

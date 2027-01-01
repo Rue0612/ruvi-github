@@ -333,6 +333,7 @@ fn signing_out_deletes_a_file_that_cannot_be_read() {
     ruvi.run("sign-out");
     assert!(ruvi.message().contains("Signed out"));
     assert!(file.symlink_metadata().is_err());
+    ruvi.answer("browser/open", &json!({ "opened": false }));
     ruvi.stop();
 }
 
@@ -400,3 +401,6 @@ fn a_call_the_plugin_does_not_know_is_refused() {
 
 #[path = "plugin_list_tests.rs"]
 mod list;
+
+#[path = "plugin_open_tests.rs"]
+mod open;
